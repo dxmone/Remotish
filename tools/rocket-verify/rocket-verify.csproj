@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Kör Rocket Remote Desktops egen PowerShell-API (RD-PSAPI.dll) från den lokala installationen,
+       för att verifiera att Rocket läser och skriver samma data som Remotish. Inget av Rocket kopieras. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RocketDir Condition="'$(RocketDir)' == ''">C:\Program Files\Rocket Remote Desktop 2027</RocketDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.Management.Automation">
+      <HintPath>$(RocketDir)\System.Management.Automation.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

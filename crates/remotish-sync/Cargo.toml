@@ -1,0 +1,15 @@
+[package]
+name = "remotish-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+keepass = "0.17.0"
+ldap3 = "0.12.1"
+remotish-core = { version = "0.1.0", path = "../remotish-core" }
+thiserror = "2.0.21"
+uuid = "1.29.3"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Networking_Ldap"] }

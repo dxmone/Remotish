@@ -1,0 +1,41 @@
+[package]
+name = "remotish-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Remotish med modernt gränssnitt (Tauri 2 + WebView2); backend i Rust."
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+chrono = "0.4.45"
+jpeg-encoder = "0.7.1"
+png = "0.18.1"
+remotish-core = { version = "0.1.0", path = "../remotish-core" }
+remotish-import = { version = "0.1.0", path = "../remotish-import" }
+remotish-pyscript = { version = "0.1.0", path = "../remotish-pyscript" }
+remotish-session = { version = "0.1.0", path = "../remotish-session" }
+remotish-store-local = { version = "0.1.0", path = "../remotish-store-local" }
+remotish-store-rocket-file = { version = "0.1.0", path = "../remotish-store-rocket-file" }
+remotish-store-rocket-sql = { version = "0.1.0", path = "../remotish-store-rocket-sql" }
+remotish-sync = { version = "0.1.0", path = "../remotish-sync" }
+remotish-term = { version = "0.1.0", path = "../remotish-term" }
+remotish-transfer = { version = "0.1.0", path = "../remotish-transfer" }
+rfd = "0.18.0"
+rhai = { version = "1.27.0", features = ["sync"] }
+roxmltree = "0.21.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tauri = { version = "2", features = [] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
+uuid = { version = "1.29.3", features = ["serde"] }
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5.4.3"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_NetworkManagement_WNet", "Win32_System_RemoteDesktop", "Win32_System_Shutdown", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+
+[features]
+# Bädda in den byggda webbvyn (ui/dist). Utan funktionen laddas Vites utvecklingsserver.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

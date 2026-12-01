@@ -1,0 +1,240 @@
+diff -ruN orig/sspi/Cargo.toml remotish/sspi/Cargo.toml
+--- orig/sspi/Cargo.toml	2026-11-24 21:00:18.267027500 +0100
++++ remotish/sspi/Cargo.toml	2026-11-24 21:29:37.667897200 +0100
+@@ -181,7 +181,7 @@
+ default-features = false
+ 
+ [dependencies.rsa]
+-version = "=0.10.0-rc.18"
++version = "0.10.0"
+ default-features = false
+ 
+ [dependencies.rustls]
+@@ -271,7 +271,7 @@
+ version = "0.3"
+ 
+ [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.pkcs1]
+-version = "=0.8.0-rc.4"
++version = "0.8.0"
+ 
+ [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.tokio]
+ version = "1.52"
+diff -ruN orig/sspi/src/kerberos/client/forward.rs remotish/sspi/src/kerberos/client/forward.rs
+--- orig/sspi/src/kerberos/client/forward.rs	1970-01-01 01:00:00.000000000 +0100
++++ remotish/sspi/src/kerberos/client/forward.rs	2026-11-24 21:29:38.005121700 +0100
+@@ -0,0 +1,91 @@
++//! Remotish-tillägg: delegering av inloggningsuppgifter (RFC 4121 4.1.1.1): en vidarebefordrad TGT
++//! i ett KRB-CRED-meddelande (RFC 4120 5.8) i autentiserarens checksumma.
++
++use picky_krb::crypto::CipherSuite;
++use picky_krb::messages::{EncTgsRepPart, TgsRep};
++
++use crate::{Error, ErrorKind, Result, Secret};
++
++/// Nyckelanvändning för KRB-CRED:s krypterade del (RFC 4120 7.5.1).
++const KRB_CRED_ENC_PART: i32 = 14;
++
++/// DER-längd.
++fn der_len(n: usize, out: &mut Vec<u8>) {
++    if n < 0x80 {
++        out.push(n as u8);
++    } else {
++        let bytes = n.to_be_bytes();
++        let skip = bytes.iter().take_while(|b| **b == 0).count();
++        out.push(0x80 | (bytes.len() - skip) as u8);
++        out.extend_from_slice(&bytes[skip..]);
++    }
++}
++
++fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
++    let mut out = vec![tag];
++    der_len(content.len(), &mut out);
++    out.extend_from_slice(content);
++    out
++}
++
++/// `[n] EXPLICIT` runt ett redan DER-kodat värde.
++fn ctx(n: u8, der: &[u8]) -> Vec<u8> {
++    tlv(0xA0 + n, der)
++}
++
++fn der<T: serde::Serialize>(value: &T) -> Result<Vec<u8>> {
++    picky_asn1_der::to_vec(value).map_err(|e| Error::new(ErrorKind::EncryptFailure, format!("KRB-CRED: {e:?}")))
++}
++
++/// KRB-CRED med den vidarebefordrade TGT:n ur `tgs_rep` (TGS-REP för `krbtgt/REALM` med FORWARDED).
++/// `tgt_session_key` dekrypterar TGS-REP; den krypterade delen krypteras med tjänstebiljettens
++/// sessionsnyckel `service_key` (som MIT, Heimdal och Windows).
++pub(crate) fn krb_cred(tgs_rep: &TgsRep, tgt_session_key: &Secret<Vec<u8>>, cipher: &CipherSuite, service_key: &Secret<Vec<u8>>) -> Result<Vec<u8>> {
++    let rep = &tgs_rep.0;
++    let rep_cipher = CipherSuite::try_from(rep.enc_part.0.etype.0.0.as_slice())?;
++    let plain = rep_cipher
++        .cipher()
++        .decrypt(tgt_session_key.as_ref(), picky_krb::constants::key_usages::TGS_REP_ENC_SESSION_KEY, &rep.enc_part.0.cipher.0.0)
++        .map_err(|e| Error::new(ErrorKind::DecryptFailure, format!("{e:?}")))?;
++    let part: EncTgsRepPart = picky_asn1_der::from_bytes(&plain)?;
++    let p = &part.0;
++
++    // KrbCredInfo ::= SEQUENCE { key[0], prealm[1], pname[2], flags[3], authtime[4], starttime[5],
++    //                            endtime[6], renew-till[7], srealm[8], sname[9] }
++    let mut info = Vec::new();
++    info.extend(ctx(0, &der(&p.key.0)?));
++    info.extend(ctx(1, &der(&rep.crealm.0)?));
++    info.extend(ctx(2, &der(&rep.cname.0)?));
++    info.extend(ctx(3, &der(&p.flags.0)?));
++    info.extend(ctx(4, &der(&p.auth_time.0)?));
++    if let Some(t) = p.start_time.0.as_ref() {
++        info.extend(ctx(5, &der(&t.0)?));
++    }
++    info.extend(ctx(6, &der(&p.end_time.0)?));
++    if let Some(t) = p.renew_till.0.as_ref() {
++        info.extend(ctx(7, &der(&t.0)?));
++    }
++    info.extend(ctx(8, &der(&p.srealm.0)?));
++    info.extend(ctx(9, &der(&p.sname.0)?));
++    let info = tlv(0x30, &info);
++
++    // EncKrbCredPart ::= [APPLICATION 29] SEQUENCE { ticket-info[0] SEQUENCE OF KrbCredInfo }
++    let enc_part = tlv(0x7D, &tlv(0x30, &ctx(0, &tlv(0x30, &info))));
++    let encrypted = cipher
++        .cipher()
++        .encrypt(service_key.as_ref(), KRB_CRED_ENC_PART, &enc_part)
++        .map_err(|e| Error::new(ErrorKind::EncryptFailure, format!("{e:?}")))?;
++    let etype = usize::from(cipher.clone());
++
++    // EncryptedData ::= SEQUENCE { etype[0] Int32, cipher[2] OCTET STRING }
++    let mut ed = ctx(0, &tlv(0x02, &[etype as u8]));
++    ed.extend(ctx(2, &tlv(0x04, &encrypted)));
++    let ed = tlv(0x30, &ed);
++
++    // KRB-CRED ::= [APPLICATION 22] SEQUENCE { pvno[0] 5, msg-type[1] 22, tickets[2], enc-part[3] }
++    let mut cred = ctx(0, &tlv(0x02, &[5]));
++    cred.extend(ctx(1, &tlv(0x02, &[22])));
++    cred.extend(ctx(2, &tlv(0x30, &der(&rep.ticket.0)?)));
++    cred.extend(ctx(3, &ed));
++    Ok(tlv(0x76, &tlv(0x30, &cred)))
++}
+diff -ruN orig/sspi/src/kerberos/client/generators.rs remotish/sspi/src/kerberos/client/generators.rs
+--- orig/sspi/src/kerberos/client/generators.rs	2026-11-24 21:00:18.475121300 +0100
++++ remotish/sspi/src/kerberos/client/generators.rs	2026-11-24 21:29:37.992938000 +0100
+@@ -399,6 +399,10 @@
+     let mut tgs_req_options = KdcOptions::from_bits(u32::from_be_bytes(DEFAULT_TGS_REQ_OPTIONS)).unwrap();
+     if context_requirements.contains(ClientRequestFlags::DELEGATE) {
+         tgs_req_options |= KdcOptions::FORWARDABLE;
++        // Remotish-tillägg: begäran om den vidarebefordrade TGT:n.
++        if service_principal.starts_with("krbtgt/") {
++            tgs_req_options |= KdcOptions::FORWARDED;
++        }
+     }
+     if context_requirements.contains(ClientRequestFlags::USE_SESSION_KEY) {
+         tgs_req_options |= KdcOptions::ENC_TKT_IN_SKEY;
+@@ -515,6 +519,14 @@
+     pub(crate) fn into_inner(self) -> Vec<u8> {
+         self.inner
+     }
++
++    /// Remotish-tillägg: DlgOpt (1), Dlgth och KRB-CRED efter de 24 första byten (RFC 4121 4.1.1).
++    pub(crate) fn set_delegation(&mut self, krb_cred: &[u8]) {
++        self.inner.truncate(24);
++        self.inner.extend_from_slice(&1u16.to_le_bytes());
++        self.inner.extend_from_slice(&(krb_cred.len() as u16).to_le_bytes());
++        self.inner.extend_from_slice(krb_cred);
++    }
+ }
+ 
+ bitflags::bitflags! {
+diff -ruN orig/sspi/src/kerberos/client/mod.rs remotish/sspi/src/kerberos/client/mod.rs
+--- orig/sspi/src/kerberos/client/mod.rs	2026-11-24 21:00:18.471112600 +0100
++++ remotish/sspi/src/kerberos/client/mod.rs	2026-11-24 21:29:37.985340300 +0100
+@@ -1,5 +1,7 @@
+ mod as_exchange;
+ mod change_password;
++// Remotish-tillägg: delegering (KRB-CRED med vidarebefordrad TGT).
++mod forward;
+ pub mod extractors;
+ pub mod generators;
+ pub mod principal;
+@@ -307,6 +309,11 @@
+ 
+             let mut realm = as_rep.0.crealm.0.to_string();
+             let mut ticket = as_rep.0.ticket.0.clone();
++            // Remotish-tillägg: TGT:n och dess sessionsnyckel behövs för den vidarebefordrade TGT:n.
++            let delegation_tgt = builder
++                .context_requirements
++                .contains(ClientRequestFlags::DELEGATE)
++                .then(|| (as_rep.0.clone(), session_key_1.clone()));
+             let mut tgt_session_key = session_key_1;
+             // KDC-REP that the AP_REQ authenticator (cname/crealm) for the next hop is built from.
+             let mut auth_rep = as_rep.0.clone();
+@@ -389,6 +396,51 @@
+ 
+             client.encryption_params.session_key = Some(session_key_2);
+ 
++            // Remotish-tillägg: delegering (RFC 4121 4.1.1.1) – en vidarebefordrad TGT
++            // (TGS-REQ för krbtgt/REALM med FORWARDED) i ett KRB-CRED i autentiserarens checksumma.
++            let mut delegated_cred = None;
++            if let Some((tgt_rep, tgt_key)) = delegation_tgt {
++                let tgt_realm = tgt_rep.crealm.0.to_string();
++                let krbtgt = format!("{TGT_SERVICE_NAME}/{tgt_realm}");
++                let now = client.current_kdc_time()?;
++                let mut authenticator = generate_authenticator_at(
++                    GenerateAuthenticatorOptions {
++                        kdc_rep: &tgt_rep,
++                        seq_num: Some(rand.next_u32()),
++                        sub_key: None,
++                        checksum: None,
++                        channel_bindings: None,
++                        extensions: Vec::new(),
++                    },
++                    now,
++                )?;
++                let tgs_req = generate_tgs_req(GenerateTgsReqOptions {
++                    realm: &tgt_realm,
++                    service_principal: &krbtgt,
++                    session_key: &tgt_key,
++                    ticket: tgt_rep.ticket.0.clone(),
++                    authenticator: &mut authenticator,
++                    additional_tickets: None,
++                    enc_params: &client.encryption_params,
++                    context_requirements: builder.context_requirements,
++                })?;
++                let response = client.send_for_realm(yield_point, &tgt_realm, &serialize_message(&tgs_req)?).await?;
++                let forwarded = response.get(4..).ok_or_else(|| Error::new(ErrorKind::InternalError, "the KDC reply message is too small"))?;
++                let mut d = picky_asn1_der::Deserializer::new_from_bytes(forwarded);
++                let result: KrbResult<TgsRep> = KrbResult::deserialize(&mut d)?;
++                match result {
++                    Ok(fwd_rep) => {
++                        let cipher = client.encryption_params.encryption_type.clone().unwrap_or(DEFAULT_ENCRYPTION_TYPE);
++                        let service_key = client.encryption_params.session_key.clone().ok_or_else(|| Error::new(ErrorKind::InternalError, "session key is not set"))?;
++                        match forward::krb_cred(&fwd_rep, &tgt_key, &cipher, &service_key) {
++                            Ok(cred) => delegated_cred = Some(cred),
++                            Err(e) => warn!(?e, "could not build KRB-CRED; delegation is turned off"),
++                        }
++                    }
++                    Err(e) => warn!(?e, "the KDC refused a forwarded TGT; delegation is turned off"),
++                }
++            }
++
+             let enc_type = client
+                 .encryption_params
+                 .encryption_type
+@@ -400,7 +452,8 @@
+             // GSS_C_MUTUAL_FLAG | GSS_C_REPLAY_FLAG | GSS_C_SEQUENCE_FLAG | GSS_C_CONF_FLAG | GSS_C_INTEG_FLAG
+             // we want to be able to turn of sign and seal, so we leave confidentiality and integrity flags out
+             let mut flags: GssFlags = builder.context_requirements.into();
+-            if flags.contains(GssFlags::GSS_C_DELEG_FLAG) {
++            // Remotish-tillägg: med en vidarebefordrad TGT behålls GSS_C_DELEG_FLAG.
++            if flags.contains(GssFlags::GSS_C_DELEG_FLAG) && delegated_cred.is_none() {
+                 // Below are reasons why we turn off the GSS_C_DELEG_FLAG flag.
+                 //
+                 // RFC4121: The Kerberos Version 5 GSS-API. Section 4.1.1:  Authenticator Checksum
+@@ -419,6 +472,9 @@
+ 
+             let mut checksum_value = ChecksumValues::default();
+             checksum_value.set_flags(flags);
++            if let Some(cred) = delegated_cred.as_deref() {
++                checksum_value.set_delegation(cred);
++            }
+ 
+             let authenticator_options = GenerateAuthenticatorOptions {
+                 kdc_rep: &tgs_rep.0,

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Huvudfönstret och sessionsfönster (Rockets \"Connect in Separate Window\")",
+  "windows": ["main", "session-*"],
+  "permissions": ["core:default"]
+}

@@ -1,0 +1,36 @@
+diff -ru orig/picky/Cargo.toml remotish/picky/Cargo.toml
+--- orig/picky/Cargo.toml	2026-11-24 21:00:18.679313100 +0100
++++ remotish/picky/Cargo.toml	2026-11-24 21:00:19.833224100 +0100
+@@ -254,7 +254,7 @@
+ ]
+ 
+ [dependencies.pkcs1]
+-version = "=0.8.0-rc.4"
++version = "0.8.0"
+ 
+ [dependencies.rand]
+ version = "0.10"
+@@ -273,8 +273,8 @@
+ default-features = false
+ 
+ [dependencies.rsa]
+-version = "=0.10.0-rc.18"
+-features = ["std"]
++version = "0.10.0"
++features = ["std", "pkcs1v15"]
+ 
+ [dependencies.serde]
+ version = "1"
+diff -ru orig/picky/src/key/mod.rs remotish/picky/src/key/mod.rs
+--- orig/picky/src/key/mod.rs	2026-11-24 21:00:18.750254400 +0100
++++ remotish/picky/src/key/mod.rs	2026-11-24 21:00:19.763914400 +0100
+@@ -684,7 +684,8 @@
+         let public_exponent = key.e();
+         let private_exponent = key.d();
+ 
+-        Self::from_rsa_components(modulus, public_exponent, private_exponent, key.primes())
++        let primes: Vec<_> = key.primes().iter().map(|p| p.as_ref().clone()).collect();
++        Self::from_rsa_components(modulus, public_exponent, private_exponent, &primes)
+     }
+ 
+     /// Generates new ec key pair with specified supported curve.

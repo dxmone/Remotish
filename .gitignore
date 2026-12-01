@@ -1,0 +1,12 @@
+target/
+*.log
+node_modules/
+crates/remotish-desktop/ui/dist/
+crates/remotish-desktop/gen/
+
+# Interna analyser och paritetslistor (publiceras inte)
+docs/intern/
+
+# Byggutdata för .NET-verktyg
+tools/*/obj/
+tools/*/bin/

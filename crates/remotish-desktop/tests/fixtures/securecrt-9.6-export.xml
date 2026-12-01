@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Testfixtur för crt_xml (SecureCRT Tools → Export Settings, XML).
+
+  Strukturen är tagen ur en riktig, publik SecureCRT-export:
+    https://github.com/Ko-nT/SecureCRT-Highlight-Config-Cisco/blob/main/SecureCRT.xml
+    ("Version 9.6.3 (ARM64 build 3599) - Official Release - May 8, 2025"):
+    rotelementet <VanDyke version="3.0">, <string name="Product Version"> först, nycklarna
+    Global/Sessions/Keywords/ButtonBarV5/Commands/SSH2 som syskon, tabbindrag, LF, ingen BOM,
+    tomma värden som <string name=".."/> och <array name=".."/>, <binary> som hex-byte med
+    mellanslag, "Is Session" först i varje session och "Description" som <array> av <string>.
+  Raderna i Default är ett urval ur den exporten (Mac-sökvägar och lösenordshash borttagna).
+  Sessionerna i mappar är byggda i samma format med testvärden (192.0.2.0/24, example.net):
+  nästlade <key> per mapp som i exporterna i tonhe/moba2secure och Crystalnix/termius-cli.
+  Portforwardraderna följer VanDykes egen beskrivning av "Port Forward Table V2" i
+    https://www.vandyke.com/support/scripting/scripting-examples/scripts/ImportKittyDatabaseIntoSecureCRTSessions.vbs.txt
+    (Name|ListenHost,ListenPort|TargetHostDiff?|TargetHost|TargetPort||, dynamisk: |0|socks,|).
+  Telnetporten heter "Port" (D:"Port" i https://github.com/yiltoncent/secureCRT-config).
+-->
+<VanDyke version="3.0">
+	<string name="Product Version">Version 9.6.3 (ARM64 build 3599)   -   Official Release - May 8, 2025</string>
+	<key name="Global">
+		<string name="Active Sessions Manager Window State V2">2,0,0,0,0,205,583,0,0,0,0,0</string>
+		<dword name="Active Window Alpha Transparency">255</dword>
+		<binary name="Add Keyword Dialog Size">2c 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 fc ff ff ff fc ff ff ff 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00</binary>
+		<string name="Anonymous Password"/>
+		<array name="ANSI Color Palettes">
+			<string>Standard,00000000,A0000000,00A00000,A0A00000,0000A000,A000A000,00A0A000,C0C0C000,80808000,FF000000,00FF0000,FFFF0000,0000FF00,FF00FF00,00FFFF00,FFFFFF00</string>
+		</array>
+		<dword name="Auto Reconnect">0</dword>
+	</key>
+	<key name="Sessions">
+		<key name="Default">
+			<dword name="Is Session">1</dword>
+			<string name="Protocol Name">SSH2</string>
+			<dword name="Request pty">1</dword>
+			<dword name="Forward X11">0</dword>
+			<string name="Hostname"/>
+			<string name="Firewall Name">None</string>
+			<string name="Username"/>
+			<dword name="[SSH2] Port">22</dword>
+			<string name="Password V2"/>
+			<dword name="Session Password Saved">0</dword>
+			<string name="SSH2 Authentications V2">publickey,keyboard-interactive,password,gssapi</string>
+			<dword name="Enable Agent Forwarding">2</dword>
+			<array name="Port Forward Table V3"/>
+			<string name="Port Forward Filter">allow,127.0.0.0/255.0.0.0,0 deny,0.0.0.0/0.0.0.0,0</string>
+			<array name="Reverse Forward Table V3"/>
+			<string name="Emulation">Xterm</string>
+			<dword name="Rows">24</dword>
+			<dword name="Cols">80</dword>
+			<dword name="Scrollback">500</dword>
+			<string name="Output Transformer Name">UTF-8</string>
+			<dword name="Use Answerback">0</dword>
+			<string name="Answerback"/>
+			<dword name="Send Initial Carriage Return">1</dword>
+			<dword name="Use Login Script">0</dword>
+			<array name="Login Script V4"/>
+			<dword name="Use Script File">0</dword>
+			<string name="Script Filename V2"/>
+			<string name="Script Arguments"/>
+			<string name="Log Filename V2"/>
+			<dword name="Start Log Upon Connect">0</dword>
+			<dword name="Idle Check">0</dword>
+			<dword name="Idle Timeout">300</dword>
+			<string name="Idle String"/>
+			<string name="Keyword Set">&lt;None&gt;</string>
+			<dword name="Auto Reconnect">2</dword>
+			<array name="Description"/>
+		</key>
+		<key name="Default_LocalShell">
+			<dword name="Is Session">1</dword>
+			<string name="Protocol Name">Local Shell</string>
+			<string name="Shell Path"/>
+			<string name="Emulation">Xterm</string>
+			<array name="Description"/>
+		</key>
+		<key name="Labb">
+			<key name="Kärna &amp; kant">
+				<key name="router1">
+					<dword name="Is Session">1</dword>
+					<string name="Protocol Name">SSH2</string>
+					<dword name="Request pty">1</dword>
+					<dword name="Forward X11">0</dword>
+					<string name="Hostname">192.0.2.1</string>
+					<string name="Firewall Name">None</string>
+					<string name="Username">testuser</string>
+					<dword name="[SSH2] Port">2222</dword>
+					<string name="Password V2"/>
+					<dword name="Session Password Saved">0</dword>
+					<string name="Cipher List">aes256-gcm@openssh.com,aes256-ctr</string>
+					<string name="MAC List">hmac-sha2-512,hmac-sha2-256</string>
+					<string name="Identity Filename V2">${VDS_CONFIG_PATH}\Keys\test_ed25519</string>
+					<dword name="Enable Agent Forwarding">1</dword>
+					<array name="Port Forward Table V3"/>
+					<array name="Reverse Forward Table V3"/>
+					<string name="Emulation">VT100</string>
+					<binary name="ANSI Color RGB">00 00 00 00 a0 00 00 00 00 a0 00 00 a0 a0 00 00</binary>
+					<dword name="Rows">40</dword>
+					<dword name="Cols">132</dword>
+					<dword name="Scrollback">20000</dword>
+					<string name="Color Scheme">Solarized Dark</string>
+					<string name="Output Transformer Name">UTF-8</string>
+					<dword name="Close On Disconnect">1</dword>
+					<dword name="Clear On Disconnect">0</dword>
+					<dword name="Use Answerback">1</dword>
+					<string name="Answerback">remotish\r</string>
+					<dword name="Local Echo">0</dword>
+					<dword name="Send Initial Carriage Return">1</dword>
+					<dword name="Use Login Script">0</dword>
+					<array name="Login Script V4"/>
+					<dword name="Use Script File">1</dword>
+					<string name="Script Filename V2">C:\Skript\logon.py</string>
+					<string name="Script Arguments">--snabb</string>
+					<string name="Log Filename V2">C:\Loggar\%S_%Y%M%D.log</string>
+					<dword name="Start Log Upon Connect">1</dword>
+					<dword name="Raw Log">0</dword>
+					<dword name="Idle Check">1</dword>
+					<dword name="Idle Timeout">60</dword>
+					<string name="Idle String">\r</string>
+					<string name="Keyword Set">&lt;None&gt;</string>
+					<dword name="Auto Reconnect">1</dword>
+					<array name="Description">
+						<string>Kärnrouter</string>
+						<string>Rack 4 &quot;A&quot;</string>
+					</array>
+				</key>
+			</key>
+			<key name="switch &lt;2&gt;">
+				<dword name="Is Session">1</dword>
+				<string name="Protocol Name">Telnet</string>
+				<string name="Hostname">sw2.example.net</string>
+				<dword name="Port">2323</dword>
+				<string name="Emulation">VT220</string>
+				<dword name="Use Answerback">0</dword>
+				<string name="Answerback">ska inte användas</string>
+				<dword name="Use Script File">0</dword>
+				<string name="Script Filename V2">C:\Skript\avstangt.py</string>
+				<dword name="Idle Check">0</dword>
+				<dword name="Idle Timeout">300</dword>
+				<string name="Log Filename V2">C:\Loggar\sw2.log</string>
+				<dword name="Start Log Upon Connect">0</dword>
+				<array name="Description"/>
+			</key>
+			<key name="tunnel">
+				<dword name="Is Session">1</dword>
+				<string name="Protocol Name">SSH2</string>
+				<string name="Hostname">bastion.example.net</string>
+				<dword name="[SSH2] Port">22</dword>
+				<array name="Port Forward Table V2">
+					<string>test1|192.0.2.50,8080|1|web.example.net|80||</string>
+					<string>test3|5432|0||5432||</string>
+					<string>socks|1080|0|socks,|1080||</string>
+				</array>
+				<array name="Reverse Forward Table V2">
+					<string>test4|9000|1|192.0.2.60|3000||</string>
+					<string>test6|2200|0||22||</string>
+				</array>
+				<array name="Description"/>
+			</key>
+		</key>
+	</key>
+	<key name="Keywords">
+		<key name="Cisco">
+			<array name="Keyword List V3">
+				<string>&quot;(?i)up&quot;,0038c355,0000001d,0000001f</string>
+				<string>&quot;[^&gt;]+&gt;&quot;,00ff9600,00000005,00000017</string>
+			</array>
+			<dword name="Match Case">1</dword>
+			<dword name="Regex Line Mode">0</dword>
+			<string name="List Name">Cisco</string>
+		</key>
+	</key>
+	<key name="Commands"/>
+	<key name="SSH2">
+		<string name="Identity Filename V2"/>
+		<dword name="Enable Agent Forwarding">0</dword>
+		<array name="Agent Keys To Load"/>
+	</key>
+</VanDyke>

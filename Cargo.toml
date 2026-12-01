@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["tools/remotish-rdp", "vendor/russh", "vendor/sspi", "vendor/picky"]
+
+[workspace.package]
+version = "0.1.1"
+edition = "2024"
+license = "UNLICENSED"
+
+# russh 0.65.4 med Remotish tillägg (X.509-inloggning enligt RFC 6187, GSS-nyckelutbyte enligt RFC 4462 och kanalbegäran "break" enligt
+# RFC 4335); se vendor/russh/REMOTISH-PATCH.md.
+[patch.crates-io]
+russh = { path = "vendor/russh" }
+# sspi-rs 0.23.0 och picky 7.0.0-rc.26 (Kerberos för GSSAPI utanför domänen, NTLM-servern i testerna) med
+# rsa 0.10.0 i stället för den låsta 0.10.0-rc.18, som krockar med russh:s rsa/pkcs1 0.8; se
+# vendor/sspi/REMOTISH-PATCH.md.
+sspi = { path = "vendor/sspi" }
+picky = { path = "vendor/picky" }

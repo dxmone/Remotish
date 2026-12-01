@@ -1,0 +1,22 @@
+#!/bin/sh
+# set-kdc <KDC-IP>: skriver krb5.conf och startar om vidarebefordran av port 88 till KDC:n.
+set -e
+KDC="$1"
+cat > /etc/krb5.conf <<CONF
+[libdefaults]
+  default_realm = ROCKETAD.LOCALHOST
+  dns_lookup_kdc = false
+  dns_lookup_realm = false
+  rdns = false
+[realms]
+  ROCKETAD.LOCALHOST = {
+    kdc = $KDC
+  }
+[domain_realm]
+  .localhost = ROCKETAD.LOCALHOST
+CONF
+pkill -f 'socat TCP-LISTEN:88' 2>/dev/null || true
+pkill -f 'socat UDP-RECVFROM:88' 2>/dev/null || true
+setsid socat TCP-LISTEN:88,fork,reuseaddr "TCP:$KDC:88" >/dev/null 2>&1 < /dev/null &
+setsid socat UDP-RECVFROM:88,fork "UDP:$KDC:88" >/dev/null 2>&1 < /dev/null &
+exit 0

@@ -1,0 +1,27 @@
+[package]
+name = "remotish-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono = "0.4.45"
+eframe = "0.37.0"
+egui = "0.37.0"
+egui_dock = "0.22.0"
+remotish-core = { version = "0.1.0", path = "../remotish-core" }
+remotish-import = { version = "0.1.0", path = "../remotish-import" }
+remotish-pyscript = { version = "0.1.0", path = "../remotish-pyscript" }
+remotish-session = { version = "0.1.0", path = "../remotish-session" }
+remotish-store-local = { version = "0.1.0", path = "../remotish-store-local" }
+remotish-store-rocket-file = { version = "0.1.0", path = "../remotish-store-rocket-file" }
+remotish-store-rocket-sql = { version = "0.1.0", path = "../remotish-store-rocket-sql" }
+remotish-sync = { version = "0.1.0", path = "../remotish-sync" }
+remotish-term = { version = "0.1.0", path = "../remotish-term" }
+remotish-transfer = { version = "0.1.0", path = "../remotish-transfer" }
+rfd = "0.18.0"
+rhai = { version = "1.27.0", features = ["sync"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
+uuid = "1.29.3"

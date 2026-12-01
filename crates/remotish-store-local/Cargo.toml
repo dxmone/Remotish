@@ -1,0 +1,11 @@
+[package]
+name = "remotish-store-local"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+remotish-core = { version = "0.1.0", path = "../remotish-core" }
+rusqlite = { version = "0.43.0", features = ["bundled", "uuid"] }
+thiserror = "2.0.21"
+uuid = "1.29.3"

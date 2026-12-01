@@ -1,0 +1,328 @@
+<script lang="ts">
+  // Huvudlayout: aktivitetsremsa, sidopanel, flikar med sessioner och statusfält.
+  import { onMount } from "svelte";
+  import { Network, Command, Sun, Moon, Settings2, ArrowRightLeft, ScrollText, RefreshCw, History } from "@lucide/svelte";
+  import Sidebar from "./components/Sidebar.svelte";
+  import { views } from "./lib/views";
+  import TabArea from "./components/TabArea.svelte";
+  import PasswordDialog from "./components/PasswordDialog.svelte";
+  import CommandPalette from "./components/CommandPalette.svelte";
+  import { app, sessionWindowId } from "./lib/state.svelte";
+  import DataLayer from "./components/data/DataLayer.svelte";
+  import { data } from "./lib/data.svelte";
+  import ScriptDialogs from "./components/term/ScriptDialogs.svelte";
+  import SshPrompts from "./components/term/SshPrompts.svelte";
+  import { term } from "./lib/term-state.svelte";
+
+  let sidebarWidth = $state(Number(localStorage.getItem("remotish-sidebar") ?? 300));
+  let sidebarOpen = $state(true);
+  let sidebar = $state<Sidebar>();
+
+  onMount(() => {
+    app.init();
+  });
+
+  function keydown(e: KeyboardEvent) {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === "k") {
+      app.paletteOpen = true;
+    } else if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
+      sidebarOpen = true;
+      queueMicrotask(() => sidebar?.focusSearch());
+    } else if (mod && e.key.toLowerCase() === "b") {
+      sidebarOpen = !sidebarOpen;
+    } else if (mod && e.key === "Tab") {
+      const i = app.tabs.findIndex((t) => t.key === app.active);
+      const next = app.tabs[(i + (e.shiftKey ? -1 : 1) + app.tabs.length) % app.tabs.length];
+      if (next) app.active = next.key;
+    } else if (mod && e.shiftKey && e.key.toLowerCase() === "w") {
+      app.closeTab(app.active);
+    } else return;
+    e.preventDefault();
+  }
+
+  function startResize(e: PointerEvent) {
+    const startX = e.clientX;
+    const start = sidebarWidth;
+    const move = (ev: PointerEvent) => (sidebarWidth = Math.min(560, Math.max(220, start + ev.clientX - startX)));
+    const up = () => {
+      localStorage.setItem("remotish-sidebar", String(sidebarWidth));
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  }
+
+  const activeSession = $derived.by(() => {
+    const t = app.tabs.find((t) => t.key === app.active);
+    return t?.session !== undefined ? app.sessions[t.session] : null;
+  });
+</script>
+
+<svelte:window onkeydown={keydown} />
+
+{#if sessionWindowId !== null}
+  <!-- "Anslut i eget fönster": bara sessionen, utan träd och flikar. -->
+  <div class="session-window" data-testid="session-window" data-session={sessionWindowId}>
+    {#each app.tabs.filter((t) => t.session === sessionWindowId) as tab (tab.key)}
+      {@const View = views[tab.view]}
+      <div class="pane">{#if View}<View {tab} active={true} {...tab.props ?? {}} />{/if}</div>
+    {:else}
+      <div class="missing" data-testid="session-window-empty">{activeSession?.status ?? "Sessionen är stängd."}</div>
+    {/each}
+  </div>
+{:else}
+<div class="shell" style:--sidebar="{sidebarOpen ? sidebarWidth : 0}px">
+  <nav class="rail" aria-label="Huvudmeny">
+    <div class="logo" title="Remotish">
+      <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
+        <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c83ff" /><stop offset="1" stop-color="#22d3ee" /></linearGradient></defs>
+        <rect x="1" y="1" width="30" height="30" rx="8" fill="url(#g)" />
+        <path d="M9 11l5.5 5L9 21M17 21h6" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+    </div>
+    <button class="rail-btn" class:on={sidebarOpen} title="Anslutningar (Ctrl+B)" aria-label="Anslutningar" onclick={() => (sidebarOpen = !sidebarOpen)}><Network size={20} /></button>
+    <button class="rail-btn" title="Sök och anslut (Ctrl+K)" aria-label="Sök och anslut" onclick={() => (app.paletteOpen = true)}><Command size={20} /></button>
+    <button class="rail-btn" class:on={app.tabs.find((t) => t.key === app.active)?.view === "transfer"} title="Filöverföring" aria-label="Filöverföring" onclick={() => app.openTab({ key: "transfer", view: "transfer", title: "Filöverföring" })}><ArrowRightLeft size={20} /></button>
+    <button class="rail-btn" class:on={app.tabs.find((t) => t.key === app.active)?.view === "scripts"} title="Skript" aria-label="Skript" onclick={() => app.openTab({ key: "scripts", view: "scripts", title: "Skript" })}><ScrollText size={20} />{#if term.scripts.running.length}<span class="rail-badge">{term.scripts.running.length}</span>{/if}</button>
+    <button class="rail-btn" title="Synkronisering" aria-label="Synkronisering" onclick={(e) => data.showMenu(e, data.syncMenu(), "right")}><RefreshCw size={20} /></button>
+    {#if app.info?.backend === "rocket-sql"}
+      <button class="rail-btn" class:on={app.tabs.find((t) => t.key === app.active)?.view === "logs"} title={app.rights?.logs === false ? "Loggar – kräver behörighet, t.ex. ConnectionHistoryRead" : "Loggar"} aria-label="Loggar" data-testid="rail-logs" disabled={app.rights?.logs === false} onclick={() => data.openLogs()}><History size={20} /></button>
+    {/if}
+    <div class="spacer"></div>
+    <button class="rail-btn" title={app.theme === "dark" ? "Ljust tema" : "Mörkt tema"} aria-label="Byt tema" onclick={() => app.setTheme(app.theme === "dark" ? "light" : "dark")}>
+      {#if app.theme === "dark"}<Sun size={19} />{:else}<Moon size={19} />{/if}
+    </button>
+    <button class="rail-btn" class:on={app.tabs.find((t) => t.key === app.active)?.view === "settings"} title="Inställningar" aria-label="Inställningar" onclick={() => data.openSettings()}><Settings2 size={20} /></button>
+  </nav>
+
+  {#if sidebarOpen}
+    <div class="side">
+      <Sidebar bind:this={sidebar} />
+      <div class="resizer" role="separator" aria-orientation="vertical" onpointerdown={startResize}></div>
+    </div>
+  {/if}
+
+  <main class="main">
+    <!-- Flikar, flikgrupper och sida vid sida (TabArea.svelte). -->
+    <TabArea />
+  </main>
+
+  <footer class="status" class:offline={app.info?.offline}>
+    <span class="st-env"><span class="pip"></span>{app.info?.environment ?? ""}{#if app.info?.offline}<span class="st-offline" data-testid="status-offline">Offline</span>{/if}{#if app.info?.portable}<span class="st-portable" title="Portabel version: data sparas bredvid programmet">Portabel</span>{/if}</span>
+    <span class="st-msg" data-testid="status">{app.status}</span>
+    {#if activeSession}
+      <span class="st-session">{activeSession.title} · {activeSession.status}</span>
+    {/if}
+    <span class="st-ver">Remotish {app.info?.version ?? ""}</span>
+  </footer>
+</div>
+{/if}
+
+{#if app.passwordRequest}
+  {#key app.passwordRequest.requestId}<PasswordDialog />{/key}
+{/if}
+{#if app.paletteOpen}<CommandPalette />{/if}
+<ScriptDialogs />
+<SshPrompts />
+{#if sessionWindowId === null}<DataLayer />{/if}
+
+<div class="toasts" aria-live="polite">
+  {#each app.toasts as t (t.id)}
+    <div class="toast {t.tone}" data-testid="toast">{t.text}</div>
+  {/each}
+</div>
+
+<style>
+  .session-window {
+    position: relative;
+    height: 100%;
+    background: var(--bg);
+  }
+  .shell {
+    display: grid;
+    grid-template-columns: 52px var(--sidebar) 1fr;
+    grid-template-rows: 1fr 26px;
+    height: 100%;
+  }
+  .rail {
+    grid-row: 1 / 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 12px 0;
+    background: var(--bg-sunken);
+    border-right: 1px solid var(--border);
+  }
+  .logo {
+    margin-bottom: 12px;
+    display: grid;
+    place-items: center;
+  }
+  .rail-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .rail-btn {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text-faint);
+    cursor: pointer;
+    transition: color var(--fast) var(--ease), background var(--fast) var(--ease);
+  }
+  .rail-btn:hover {
+    color: var(--text);
+    background: var(--surface-hover);
+  }
+  .rail-btn.on {
+    color: var(--accent);
+  }
+  .rail-badge {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--accent-text);
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 15px;
+  }
+  .rail-btn.on::before {
+    content: "";
+    position: absolute;
+    left: -7px;
+    top: 9px;
+    bottom: 9px;
+    width: 3px;
+    border-radius: 3px;
+    background: var(--accent);
+  }
+  .spacer {
+    flex: 1;
+  }
+  .side {
+    position: relative;
+    min-width: 0;
+  }
+  .resizer {
+    position: absolute;
+    top: 0;
+    right: -3px;
+    width: 6px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 5;
+  }
+  .resizer:hover {
+    background: var(--accent-soft);
+  }
+  .main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .pane {
+    position: absolute;
+    inset: 0;
+  }
+  .missing {
+    padding: 24px;
+    color: var(--text-muted);
+  }
+  .status {
+    grid-column: 2 / 4;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 12px;
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+    background: var(--bg-sunken);
+    border-top: 1px solid var(--border);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  /* Statusraden är röd i offlineläge. */
+  .status.offline {
+    background: color-mix(in srgb, var(--danger, #e5484d) 22%, var(--bg-sunken));
+    color: var(--text);
+  }
+  .st-offline,
+  .st-portable {
+    margin-left: 8px;
+    padding: 0 6px;
+    border-radius: 999px;
+    font-weight: 600;
+    background: var(--danger, #e5484d);
+    color: #fff;
+  }
+  .st-portable {
+    background: var(--accent);
+  }
+  .st-env {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+  }
+  .pip {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--success);
+  }
+  .st-msg {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .st-ver {
+    color: var(--text-faint);
+  }
+  .toasts {
+    position: fixed;
+    right: 16px;
+    bottom: 40px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    z-index: 70;
+  }
+  .toast {
+    max-width: 420px;
+    padding: 10px 14px;
+    border-radius: var(--radius-md);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--info);
+    box-shadow: var(--shadow-lg);
+    font-size: var(--text-sm);
+    user-select: text;
+    animation: slide 160ms var(--ease);
+  }
+  .toast.error {
+    border-left-color: var(--danger);
+  }
+  .toast.success {
+    border-left-color: var(--success);
+  }
+  @keyframes slide {
+    from {
+      opacity: 0;
+      transform: translateX(12px);
+    }
+  }
+</style>

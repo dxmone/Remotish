@@ -1,0 +1,21 @@
+[package]
+name = "remotish-store-rocket-sql"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+serde = { version = "1.0.229", features = ["derive"] }
+remotish-core = { version = "0.1.0", path = "../remotish-core" }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tiberius = { version = "0.13.0", default-features = false, features = ["tds73", "rustls", "winauth", "sql-browser-tokio", "chrono"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "macros"] }
+tokio-util = { version = "0.7.20", features = ["compat"] }
+uuid = "1.29.3"
+
+[dev-dependencies]
+serde_json = "1.0.154"
+remotish-sync = { version = "0.1.0", path = "../remotish-sync" }

@@ -1,0 +1,945 @@
+diff -ruN '--exclude=Cargo.lock' '--exclude=REMOTISH-PATCH.*' russh-0.65.4/src/auth.rs b/src/auth.rs
+--- a/src/auth.rs	2026-11-24 21:29:20.069222600 +0100
++++ b/src/auth.rs	2026-11-24 21:29:20.792774700 +0100
+@@ -301,6 +301,19 @@
+     GssapiWithMic {
+         mechanism_oids: Vec<Vec<u8>>,
+     },
++    /// Remotish-tillägg: `gssapi-keyex` (RFC 4462 4) med kontexten från GSS-nyckelutbytet.
++    GssapiKeyex {
++        kex: crate::gss_kex::GssKex,
++    },
++    /// Remotish-tillägg (REMOTISH-PATCH.md): publickey med en godtycklig algoritm och nyckelblob, t.ex.
++    /// X.509-certifikat enligt RFC 6187 (`x509v3-*`). `key` är den underliggande nyckeln som skickas
++    /// till signeraren.
++    FutureRawPublicKey {
++        algorithm: String,
++        blob: Vec<u8>,
++        key: ssh_key::PublicKey,
++        hash_alg: Option<HashAlg>,
++    },
+     // Hostbased,
+ }
+ 
+@@ -344,6 +357,11 @@
+                 .debug_struct("GssapiWithMic")
+                 .field("mechanism_oids", mechanism_oids)
+                 .finish(),
++            Method::FutureRawPublicKey { algorithm, .. } => f
++                .debug_struct("FutureRawPublicKey")
++                .field("algorithm", algorithm)
++                .finish(),
++            Method::GssapiKeyex { .. } => f.debug_struct("GssapiKeyex").finish(),
+         }
+     }
+ }
+diff -ruN '--exclude=Cargo.lock' '--exclude=REMOTISH-PATCH.*' russh-0.65.4/src/channels/mod.rs b/src/channels/mod.rs
+--- a/src/channels/mod.rs	2026-11-24 21:29:19.717787800 +0100
++++ b/src/channels/mod.rs	2026-11-24 21:29:20.700177400 +0100
+@@ -56,6 +56,10 @@
+     Signal {
+         signal: Sig,
+     },
++    /// (client only) RFC 4335 "break" (Remotish-tillägg, se REMOTISH-PATCH.md).
++    Break {
++        break_length: u32,
++    },
+     /// (client only)
+     RequestSubsystem {
+         want_reply: bool,
+@@ -247,6 +251,11 @@
+         self.send_msg(ChannelMsg::Signal { signal }).await
+     }
+ 
++    /// Send a break (RFC 4335) of `break_length` milliseconds (Remotish-tillägg).
++    pub async fn send_break(&self, break_length: u32) -> Result<(), Error> {
++        self.send_msg(ChannelMsg::Break { break_length }).await
++    }
++
+     /// Request the start of a subsystem with the given name.
+     pub async fn request_subsystem<A: Into<String>>(
+         &self,
+@@ -548,6 +557,11 @@
+         self.write_half.signal(signal).await
+     }
+ 
++    /// Send a break (RFC 4335) of `break_length` milliseconds (Remotish-tillägg).
++    pub async fn send_break(&self, break_length: u32) -> Result<(), Error> {
++        self.write_half.send_break(break_length).await
++    }
++
+     /// Request the start of a subsystem with the given name.
+     pub async fn request_subsystem<A: Into<String>>(
+         &self,
+diff -ruN '--exclude=Cargo.lock' '--exclude=REMOTISH-PATCH.*' russh-0.65.4/src/client/encrypted.rs b/src/client/encrypted.rs
+--- a/src/client/encrypted.rs	2026-11-24 21:29:20.285838900 +0100
++++ b/src/client/encrypted.rs	2026-11-24 21:29:20.674364600 +0100
+@@ -334,6 +334,43 @@
+                                         })
+                                     }
+                                 }
++                                Some(auth::Method::FutureRawPublicKey {
++                                    ref algorithm,
++                                    ref blob,
++                                    ref key,
++                                    ..
++                                }) => {
++                                    // Remotish-tillägg: som FuturePublicKey med egen algoritm och blob.
++                                    self.common.buffer.clear();
++                                    let i = enc.client_make_to_sign_raw(
++                                        &self.common.auth_user,
++                                        algorithm,
++                                        blob,
++                                        &mut self.common.buffer,
++                                    )?;
++                                    let len = self.common.buffer.len();
++                                    let buf = std::mem::take(&mut self.common.buffer);
++                                    self.sender
++                                        .send(Reply::SignRequest {
++                                            key: key.clone(),
++                                            data: buf,
++                                        })
++                                        .map_err(|_| crate::Error::SendError)?;
++                                    self.common.buffer = loop {
++                                        match self.receiver.recv().await {
++                                            Some(Msg::Signed { data }) => break data,
++                                            Some(Msg::SignFailed) => return Ok(()),
++                                            None => return Err(crate::Error::RecvError.into()),
++                                            _ => {}
++                                        }
++                                    };
++                                    if self.common.buffer.len() != len {
++                                        push_packet!(enc.write, {
++                                            #[allow(clippy::indexing_slicing)] // length checked
++                                            enc.write.extend_from_slice(&self.common.buffer[i..]);
++                                        })
++                                    }
++                                }
+                                 Some(auth::Method::FutureCertificate { ref cert, hash_alg }) => {
+                                     debug!("certificate");
+                                     self.common.buffer.clear();
+@@ -1518,6 +1555,19 @@
+                     cert.to_bytes()?.as_slice().encode(&mut self.write)?;
+                     true
+                 }
++                auth::Method::FutureRawPublicKey {
++                    ref algorithm,
++                    ref blob,
++                    ..
++                } => {
++                    user.as_bytes().encode(&mut self.write)?;
++                    "ssh-connection".encode(&mut self.write)?;
++                    "publickey".encode(&mut self.write)?;
++                    self.write.push(0); // This is a probe
++                    algorithm.as_str().encode(&mut self.write)?;
++                    blob.as_slice().encode(&mut self.write)?;
++                    true
++                }
+                 auth::Method::KeyboardInteractive { ref submethods } => {
+                     debug!("Keyboard interactive");
+                     user.as_bytes().encode(&mut self.write)?;
+@@ -1527,6 +1577,22 @@
+                     submethods.as_bytes().encode(&mut self.write)?;
+                     true
+                 }
++                // Remotish-tillägg: gssapi-keyex – MIC över samma data som gssapi-with-mic men med
++                // metodnamnet "gssapi-keyex" (RFC 4462 4).
++                auth::Method::GssapiKeyex { ref kex } => {
++                    let mut data = Vec::new();
++                    self.session_id.as_ref().encode(&mut data)?;
++                    data.push(msg::USERAUTH_REQUEST);
++                    user.encode(&mut data)?;
++                    "ssh-connection".encode(&mut data)?;
++                    "gssapi-keyex".encode(&mut data)?;
++                    let mic = kex.with(|c| c.get_mic(&data))?;
++                    user.as_bytes().encode(&mut self.write)?;
++                    "ssh-connection".encode(&mut self.write)?;
++                    "gssapi-keyex".encode(&mut self.write)?;
++                    mic.as_slice().encode(&mut self.write)?;
++                    true
++                }
+                 auth::Method::GssapiWithMic { ref mechanism_oids } => {
+                     user.as_bytes().encode(&mut self.write)?;
+                     "ssh-connection".encode(&mut self.write)?;
+@@ -1624,6 +1690,28 @@
+         Ok(i0)
+     }
+ 
++    /// Remotish-tillägg: datat att signera för `FutureRawPublicKey` (RFC 4252 7, med valfri algoritm
++    /// och nyckelblob).
++    fn client_make_to_sign_raw(
++        &mut self,
++        user: &str,
++        algorithm: &str,
++        blob: &[u8],
++        buffer: &mut Vec<u8>,
++    ) -> Result<usize, crate::Error> {
++        buffer.clear();
++        self.session_id.as_ref().encode(buffer)?;
++        let i0 = buffer.len();
++        buffer.push(msg::USERAUTH_REQUEST);
++        user.encode(buffer)?;
++        "ssh-connection".encode(buffer)?;
++        "publickey".encode(buffer)?;
++        1u8.encode(buffer)?;
++        algorithm.encode(buffer)?;
++        blob.encode(buffer)?;
++        Ok(i0)
++    }
++
+     fn client_send_signature(
+         &mut self,
+         user: &str,
+diff -ruN '--exclude=Cargo.lock' '--exclude=REMOTISH-PATCH.*' russh-0.65.4/src/client/kex.rs b/src/client/kex.rs
+--- a/src/client/kex.rs	2026-11-24 21:29:20.300566200 +0100
++++ b/src/client/kex.rs	2026-11-24 21:29:20.671685000 +0100
+@@ -80,8 +80,16 @@
+         names: Names,
+         kex: KexAlgorithm,
+     },
++    /// Remotish-tillägg: GSS-nyckelutbyte (RFC 4462 2.1) – KEXGSS_INIT är skickat.
++    WaitingForGss {
++        names: Names,
++        kex: KexAlgorithm,
++        host_key_blob: Option<Bytes>,
++        complete: bool,
++    },
+     WaitingForNewKeys {
+-        server_host_key: PublicKey,
++        // Remotish-tillägg: `None` efter ett GSS-nyckelutbyte utan värdnyckel.
++        server_host_key: Option<PublicKey>,
+         server_host_certificate: Option<Certificate>,
+         agent_session_binding: Option<AgentSessionBinding>,
+         newkeys: NewKeys,
+@@ -109,6 +117,9 @@
+             ClientKexState::WaitingForDhReply { .. } => {
+                 s.field("state", &"waiting for DH response");
+             }
++            ClientKexState::WaitingForGss { .. } => {
++                s.field("state", &"waiting for GSS kex");
++            }
+             ClientKexState::WaitingForNewKeys { .. } => {
+                 s.field("state", &"waiting for NEWKEYS");
+             }
+@@ -144,12 +155,22 @@
+         match self.state {
+             ClientKexState::Created => false,
+             ClientKexState::WaitingForGexReply { ref names, .. }
++            | ClientKexState::WaitingForGss { ref names, .. }
+             | ClientKexState::WaitingForDhReply { ref names, .. } => names.strict_kex(),
+             ClientKexState::WaitingForNewKeys { ref newkeys, .. } => newkeys.names.strict_kex(),
+         }
+     }
+ 
+     pub fn kexinit(&mut self, output: &mut PacketWriter) -> Result<(), Error> {
++        // Remotish-tillägg: GSS-nyckelutbyte bara med en GSS-kontext och bara första gången
++        // (kontexten används en gång; omförhandlingen görs med vanligt nyckelutbyte).
++        let gss_ok = self.config.gss_kex.is_some() && !self.cause.is_rekey();
++        if !gss_ok && self.config.preferred.kex.iter().any(crate::gss_kex::is_gss_kex) {
++            let mut preferred = self.config.preferred.clone();
++            preferred.kex = preferred.kex.iter().filter(|k| !crate::gss_kex::is_gss_kex(k)).cloned().collect::<Vec<_>>().into();
++            self.exchange.client_kex_init = negotiation::write_kex(&preferred, output, None)?;
++            return Ok(());
++        }
+         self.exchange.client_kex_init =
+             negotiation::write_kex(&self.config.preferred, output, None)?;
+ 
+@@ -222,6 +243,26 @@
+                     });
+                 }
+ 
++                // Remotish-tillägg: GSS-nyckelutbyte – KEXGSS_INIT med första GSS-token och e/Q_C.
++                if crate::gss_kex::is_gss_kex(&names.kex) {
++                    let gss = self.config.gss_kex.clone().ok_or(Error::KexInit)?;
++                    let token = gss.with(|c| c.init())?;
++                    let mut dh = Vec::new();
++                    kex.client_dh(&mut self.exchange.client_ephemeral, &mut dh)?;
++                    output.write_packet(|w| {
++                        msg::KEXGSS_INIT.encode(w)?;
++                        token.as_slice().encode(w)?;
++                        #[allow(clippy::indexing_slicing)] // client_dh skriver meddelandetypen först
++                        w.extend_from_slice(&dh[1..]);
++                        Ok(())
++                    })?;
++                    self.state = ClientKexState::WaitingForGss { names, kex, host_key_blob: None, complete: false };
++                    return Ok(KexProgress::NeedsReply {
++                        kex: self,
++                        reset_seqn: false,
++                    });
++                }
++
+                 if kex.is_dh_gex() {
+                     output.write_packet(|w| {
+                         kex.client_dh_gex_init(&self.config.gex, w)?;
+@@ -341,7 +382,17 @@
+                 } else {
+                     None
+                 };
++                // Remotish-tillägg: X.509-värdnyckel – certifikatkedjan och dess nyckel.
++                let x509 = match names.x509_host_key.clone() {
++                    Some(name) => {
++                        let (chain, key) = crate::x509_host::parse_blob(&name, &server_host_key_blob)?;
++                        names.x509_host_chain = Some(chain);
++                        Some((name, key))
++                    }
++                    None => None,
++                };
+                 let server_host_key = match &server_host_certificate {
++                    _ if x509.is_some() => x509.as_ref().map(|(_, k)| k.clone()).ok_or(Error::KexInit)?,
+                     // The certificate's own signature is checked by the client
+                     // against its trusted authorities, not here; what the key
+                     // exchange is signed with is the key the certificate
+@@ -376,7 +427,9 @@
+ 
+                 let signature_blob = Bytes::decode(r)?;
+                 let mut signature_reader = &signature_blob[..];
+-                let signature = match Signature::decode(&mut signature_reader) {
++                let signature = match &x509 {
++                    Some((name, _)) => crate::x509_host::signature(name, &signature_blob)?,
++                    None => match Signature::decode(&mut signature_reader) {
+                     Err(err @ ssh_key::Error::Encoding(ssh_encoding::Error::MpintEncoding)) => {
+                         let canonical =
+                             canonicalize_ecdsa_signature(&signature_blob).ok_or(err)?;
+@@ -387,10 +440,12 @@
+                         ensure_end(&signature_reader)?;
+                         signature
+                     }
++                    },
+                 };
+                 ensure_end(r)?;
+ 
+-                if !matches_negotiated_host_key_algorithm(&names.key, &server_host_key, &signature)
++                if x509.is_none()
++                    && !matches_negotiated_host_key_algorithm(&names.key, &server_host_key, &signature)
+                 {
+                     debug!(
+                         "server host key ({}) or signature ({}) is not of the negotiated algorithm ({})",
+@@ -431,7 +486,7 @@
+                 let reset_seqn = newkeys.names.strict_kex() || self.cause.is_strict_rekey();
+ 
+                 self.state = ClientKexState::WaitingForNewKeys {
+-                    server_host_key,
++                    server_host_key: Some(server_host_key),
+                     server_host_certificate,
+                     agent_session_binding,
+                     newkeys,
+@@ -470,7 +525,91 @@
+                     server_host_certificate,
+                     agent_session_binding,
+                     newkeys,
+-                    server_host_key: Some(server_host_key),
++                    server_host_key,
++                })
++            }
++            ClientKexState::WaitingForGss { names, mut kex, mut host_key_blob, mut complete } => {
++                // Remotish-tillägg: serverns KEXGSS_HOSTKEY/CONTINUE/COMPLETE/ERROR (RFC 4462 2.1).
++                let Some(input) = input else {
++                    return Err(Error::KexInit);
++                };
++                let gss = self.config.gss_kex.clone().ok_or(Error::KexInit)?;
++                #[allow(clippy::indexing_slicing)] // length checked by first()
++                let r = &mut &input.buffer[1..];
++                match input.buffer.first() {
++                    Some(&msg::KEXGSS_HOSTKEY) => {
++                        host_key_blob = Some(Bytes::decode(r)?);
++                    }
++                    Some(&msg::KEXGSS_CONTINUE) => {
++                        let token = Bytes::decode(r)?;
++                        let (out, done) = gss.with(|c| c.step(&token))?;
++                        complete = done;
++                        if let Some(out) = out {
++                            output.write_packet(|w| {
++                                msg::KEXGSS_CONTINUE.encode(w)?;
++                                out.as_slice().encode(w)?;
++                                Ok(())
++                            })?;
++                        }
++                    }
++                    Some(&msg::KEXGSS_ERROR) => {
++                        let major = u32::decode(r)?;
++                        let minor = u32::decode(r)?;
++                        let message = String::decode(r).unwrap_or_default();
++                        return Err(Error::GssKex(format!("{message} (major {major:#x}, minor {minor:#x})")));
++                    }
++                    Some(&msg::KEXGSS_COMPLETE) => {
++                        let server_ephemeral = Bytes::decode(r)?;
++                        let mic = Bytes::decode(r)?;
++                        let has_token = u8::decode(r)? != 0;
++                        if has_token {
++                            let token = Bytes::decode(r)?;
++                            let (_, done) = gss.with(|c| c.step(&token))?;
++                            complete = done;
++                        }
++                        ensure_end(r)?;
++                        if !complete {
++                            return Err(Error::GssKex("GSS-kontexten blev inte upprättad".into()));
++                        }
++                        self.exchange.server_ephemeral.extend_from_slice(&server_ephemeral);
++                        kex.compute_shared_secret(&self.exchange.server_ephemeral)?;
++                        // K_S är värdnyckeln eller en tom sträng (RFC 4462 2.1).
++                        let mut pubkey_vec = Vec::new();
++                        host_key_blob.clone().unwrap_or_default().encode(&mut pubkey_vec)?;
++                        let exchange = &self.exchange;
++                        let hash = HASH_BUFFER.with(|buffer| {
++                            let mut buffer = buffer.borrow_mut();
++                            buffer.clear();
++                            kex.compute_exchange_hash(&pubkey_vec, exchange, &mut buffer)
++                        })?;
++                        gss.with(|c| c.verify_mic(&hash, &mic))?;
++                        let server_host_key = match &host_key_blob {
++                            Some(blob) => Some(parse_public_key(blob)?),
++                            None => None,
++                        };
++                        let newkeys = compute_keys(hash, kex, names.clone(), self.exchange.clone(), self.cause.session_id())?;
++                        output.write_packet(|w| {
++                            msg::NEWKEYS.encode(w)?;
++                            Ok(())
++                        })?;
++                        let reset_seqn = newkeys.names.strict_kex() || self.cause.is_strict_rekey();
++                        self.state = ClientKexState::WaitingForNewKeys {
++                            server_host_key,
++                            server_host_certificate: None,
++                            agent_session_binding: None,
++                            newkeys,
++                        };
++                        return Ok(KexProgress::NeedsReply { kex: self, reset_seqn });
++                    }
++                    other => {
++                        error!("Unexpected GSS kex message at this stage: {other:?}");
++                        return Err(Error::KexInit);
++                    }
++                }
++                self.state = ClientKexState::WaitingForGss { names, kex, host_key_blob, complete };
++                Ok(KexProgress::NeedsReply {
++                    kex: self,
++                    reset_seqn: false,
+                 })
+             }
+         }
+diff -ruN '--exclude=Cargo.lock' '--exclude=REMOTISH-PATCH.*' russh-0.65.4/src/client/mod.rs b/src/client/mod.rs
+--- a/src/client/mod.rs	2026-11-24 21:29:20.265221000 +0100
++++ b/src/client/mod.rs	2026-11-24 21:29:20.695663200 +0100
+@@ -378,6 +378,23 @@
+         self.wait_recv_reply().await
+     }
+ 
++    /// Remotish-tillägg: logga in med `gssapi-keyex` (RFC 4462 4) efter ett GSS-nyckelutbyte; MIC:en
++    /// räknas med samma kontext som nyckelutbytet.
++    pub async fn authenticate_gssapi_keyex<U: Into<String>>(
++        &mut self,
++        user: U,
++        kex: crate::gss_kex::GssKex,
++    ) -> Result<AuthResult, crate::Error> {
++        self.sender
++            .send(Msg::Authenticate {
++                user: user.into(),
++                method: auth::Method::GssapiKeyex { kex },
++            })
++            .await
++            .map_err(|_| crate::Error::SendError)?;
++        self.wait_recv_reply().await
++    }
++
+     /// Initiate Keyboard-Interactive based SSH authentication.
+     ///
+     /// * `submethods` - Hints to the server the preferred methods to be used for authentication
+@@ -540,13 +557,37 @@
+         hash_alg: Option<HashAlg>,
+         signer: &mut S,
+     ) -> Result<AuthResult, S::Error> {
+-        let user = user.into();
++        let method = auth::Method::FuturePublicKey { key, hash_alg };
++        self.authenticate_future_with(user.into(), method, hash_alg, signer).await
++    }
++
++    /// Remotish-tillägg (REMOTISH-PATCH.md): publickey med en egen algoritm och nyckelblob, t.ex.
++    /// ett X.509-certifikat enligt RFC 6187 (`x509v3-rsa2048-sha256`, `x509v3-ecdsa-sha2-nistp256` …)
++    /// eller `x509v3-sign-rsa`. `key` är certifikatets publika nyckel; `signer` får den och `hash_alg`
++    /// och lägger till signaturen (`string namn, string signatur`) efter datat, som för agenten.
++    pub async fn authenticate_raw_publickey_with<U: Into<String>, S: auth::Signer>(
++        &mut self,
++        user: U,
++        algorithm: String,
++        blob: Vec<u8>,
++        key: ssh_key::PublicKey,
++        hash_alg: Option<HashAlg>,
++        signer: &mut S,
++    ) -> Result<AuthResult, S::Error> {
++        let method = auth::Method::FutureRawPublicKey { algorithm, blob, key, hash_alg };
++        self.authenticate_future_with(user.into(), method, hash_alg, signer).await
++    }
++
++    async fn authenticate_future_with<S: auth::Signer>(
++        &mut self,
++        user: String,
++        method: auth::Method,
++        hash_alg: Option<HashAlg>,
++        signer: &mut S,
++    ) -> Result<AuthResult, S::Error> {
+         if self
+             .sender
+-            .send(Msg::Authenticate {
+-                user,
+-                method: auth::Method::FuturePublicKey { key, hash_alg },
+-            })
++            .send(Msg::Authenticate { user, method })
+             .await
+             .is_err()
+         {
+@@ -1774,6 +1815,9 @@
+                 },
+             ) => self.exec(id, want_reply, &command)?,
+             Msg::Channel(id, ChannelMsg::Signal { signal }) => self.signal(id, signal)?,
++            Msg::Channel(id, ChannelMsg::Break { break_length }) => {
++                self.send_break(id, break_length)?
++            }
+             Msg::Channel(id, ChannelMsg::RequestSubsystem { want_reply, name }) => {
+                 self.request_subsystem(want_reply, id, &name)?
+             }
+@@ -2065,7 +2109,13 @@
+                         // something the client was ever told to trust — asking
+                         // about it as well would invite an implementation to
+                         // answer yes to the wrong question.
+-                        if let Some(certificate) = server_host_certificate {
++                        // Remotish-tillägg: X.509-värdnyckel (certifikatkedja + nyckel).
++                        let x509_chain = newkeys.names.x509_host_chain.clone();
++                        if let (Some(chain), Some(key)) = (x509_chain, server_host_key.as_ref()) {
++                            if !handler.check_server_x509(&chain, key).await? {
++                                return Err(crate::Error::UnknownKey.into());
++                            }
++                        } else if let Some(certificate) = server_host_certificate {
+                             if !handler.check_server_key(&certificate.into()).await? {
+                                 return Err(crate::Error::UnknownKey.into());
+                             }
+@@ -2785,6 +2835,8 @@
+     pub gex: GexParams,
+     /// If active, invoke `set_nodelay(true)` on the ssh socket; disabled by default (i.e. Nagle's algorithm is active).
+     pub nodelay: bool,
++    /// Remotish-tillägg: GSS-kontexten för GSS-nyckelutbytet (`gss-*` i `preferred.kex`).
++    pub gss_kex: Option<crate::gss_kex::GssKex>,
+ }
+ 
+ impl Default for Config {
+@@ -2807,6 +2859,7 @@
+             anonymous: false,
+             gex: Default::default(),
+             nodelay: false,
++            gss_kex: None,
+         }
+     }
+ }
+@@ -2849,6 +2902,18 @@
+     ) -> impl Future<Output = Result<bool, Self::Error>> + Send {
+         async { Ok(false) }
+     }
++
++    /// Remotish-tillägg (REMOTISH-PATCH.md): servern presenterade en X.509-värdnyckel
++    /// (`Preferred::x509_host_keys`). `chain` är certifikatkedjan i DER med serverns certifikat först,
++    /// `key` dess publika nyckel som har signerat nyckelutbytet. Standard: neka.
++    #[allow(unused_variables)]
++    fn check_server_x509(
++        &mut self,
++        chain: &[Vec<u8>],
++        key: &PublicKey,
++    ) -> impl Future<Output = Result<bool, Self::Error>> + Send {
++        async { Ok(false) }
++    }
+ 
+     /// Called when key exchange has completed.
+     ///
+diff -ruN '--exclude=Cargo.lock' '--exclude=REMOTISH-PATCH.*' russh-0.65.4/src/client/session.rs b/src/client/session.rs
+--- a/src/client/session.rs	2026-11-24 21:29:20.319437300 +0100
++++ b/src/client/session.rs	2026-11-24 21:29:20.693529200 +0100
+@@ -257,6 +257,22 @@
+         Ok(())
+     }
+ 
++    /// RFC 4335 "break" (Remotish-tillägg, se REMOTISH-PATCH.md).
++    pub fn send_break(&mut self, channel: ChannelId, break_length: u32) -> Result<(), crate::Error> {
++        if let Some(ref mut enc) = self.common.encrypted
++            && let Some(channel) = enc.channels.get(&channel)
++        {
++            push_packet!(enc.write, {
++                msg::CHANNEL_REQUEST.encode(&mut enc.write)?;
++                channel.recipient_channel.encode(&mut enc.write)?;
++                "break".encode(&mut enc.write)?;
++                0u8.encode(&mut enc.write)?;
++                break_length.encode(&mut enc.write)?;
++            });
++        }
++        Ok(())
++    }
++
+     pub fn request_subsystem(
+         &mut self,
+         want_reply: bool,
+diff -ruN '--exclude=Cargo.lock' '--exclude=REMOTISH-PATCH.*' russh-0.65.4/src/gss_kex.rs b/src/gss_kex.rs
+--- a/src/gss_kex.rs	1970-01-01 01:00:00.000000000 +0100
++++ b/src/gss_kex.rs	2026-11-24 21:29:20.786899900 +0100
+@@ -0,0 +1,50 @@
++// Remotish-tillägg: GSSAPI-nyckelutbyte (RFC 4462 avsnitt 2, RFC 8732) och inloggningen
++// `gssapi-keyex` (RFC 4462 avsnitt 4) för klienten. Själva GSS-API-kontexten (Kerberos i Windows
++// SSPI eller annan) ligger hos programmet och nås genom `GssKexContext`.
++
++use std::fmt;
++use std::sync::{Arc, Mutex};
++
++use crate::kex;
++
++/// GSS-API-kontexten som nyckelutbytet och `gssapi-keyex` använder. Anropen görs synkront från
++/// nyckelutbytet; första token bör därför vara framtagen i förväg om den kräver nätverk (KDC).
++pub trait GssKexContext: Send {
++    /// Första token till `SSH_MSG_KEXGSS_INIT` (GSS_Init_sec_context utan indata).
++    fn init(&mut self) -> Result<Vec<u8>, String>;
++    /// Nästa steg med serverns token. Returnerar (token att skicka, kontexten är upprättad).
++    fn step(&mut self, token: &[u8]) -> Result<(Option<Vec<u8>>, bool), String>;
++    /// GSS_VerifyMIC av serverns MIC över utbytets hash H.
++    fn verify_mic(&mut self, data: &[u8], mic: &[u8]) -> Result<(), String>;
++    /// GSS_GetMIC för `gssapi-keyex`.
++    fn get_mic(&mut self, data: &[u8]) -> Result<Vec<u8>, String>;
++}
++
++/// Delad GSS-kontext för `client::Config::gss_kex` och `Handle::authenticate_gssapi_keyex`.
++#[derive(Clone)]
++pub struct GssKex(pub Arc<Mutex<dyn GssKexContext>>);
++
++impl GssKex {
++    pub fn new(ctx: impl GssKexContext + 'static) -> Self {
++        GssKex(Arc::new(Mutex::new(ctx)))
++    }
++
++    pub(crate) fn with<T>(&self, f: impl FnOnce(&mut dyn GssKexContext) -> Result<T, String>) -> Result<T, crate::Error> {
++        let mut ctx = self.0.lock().map_err(|_| crate::Error::GssKex("GSS-kontexten är förgiftad".into()))?;
++        f(&mut *ctx).map_err(crate::Error::GssKex)
++    }
++}
++
++impl fmt::Debug for GssKex {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str("GssKex")
++    }
++}
++
++/// GSS-nyckelutbytena med Kerberos V5 (suffixet är base64(MD5(DER-OID 1.2.840.113554.1.2.2))).
++pub const GSS_KRB5_KEXES: &[kex::Name] = &[kex::GSS_CURVE25519_SHA256_KRB5, kex::GSS_NISTP256_SHA256_KRB5, kex::GSS_GROUP16_SHA512_KRB5, kex::GSS_GROUP14_SHA256_KRB5];
++
++/// Är namnet ett GSS-nyckelutbyte (`gss-*`)?
++pub fn is_gss_kex(name: &kex::Name) -> bool {
++    name.as_ref().starts_with("gss-")
++}
+diff -ruN '--exclude=Cargo.lock' '--exclude=REMOTISH-PATCH.*' russh-0.65.4/src/kex/mod.rs b/src/kex/mod.rs
+--- a/src/kex/mod.rs	2026-11-24 21:29:20.175164500 +0100
++++ b/src/kex/mod.rs	2026-11-24 21:29:20.745910500 +0100
+@@ -271,6 +271,15 @@
+ pub const ECDH_SHA2_NISTP521: Name = Name("ecdh-sha2-nistp521");
+ /// `none`
+ pub const NONE: Name = Name("none");
++// Remotish-tillägg: GSS-nyckelutbyte med Kerberos V5 (RFC 4462, RFC 8732), se `gss_kex.rs`.
++/// `gss-curve25519-sha256-toWM5Slw5Ew8Mqkay+al2g==`
++pub const GSS_CURVE25519_SHA256_KRB5: Name = Name("gss-curve25519-sha256-toWM5Slw5Ew8Mqkay+al2g==");
++/// `gss-nistp256-sha256-toWM5Slw5Ew8Mqkay+al2g==`
++pub const GSS_NISTP256_SHA256_KRB5: Name = Name("gss-nistp256-sha256-toWM5Slw5Ew8Mqkay+al2g==");
++/// `gss-group16-sha512-toWM5Slw5Ew8Mqkay+al2g==`
++pub const GSS_GROUP16_SHA512_KRB5: Name = Name("gss-group16-sha512-toWM5Slw5Ew8Mqkay+al2g==");
++/// `gss-group14-sha256-toWM5Slw5Ew8Mqkay+al2g==`
++pub const GSS_GROUP14_SHA256_KRB5: Name = Name("gss-group14-sha256-toWM5Slw5Ew8Mqkay+al2g==");
+ /// `ext-info-c`
+ pub const EXTENSION_SUPPORT_AS_CLIENT: Name = Name("ext-info-c");
+ /// `ext-info-s`
+@@ -313,6 +322,10 @@
+     &ECDH_SHA2_NISTP384,
+     &ECDH_SHA2_NISTP521,
+     &NONE,
++    &GSS_CURVE25519_SHA256_KRB5,
++    &GSS_NISTP256_SHA256_KRB5,
++    &GSS_GROUP16_SHA512_KRB5,
++    &GSS_GROUP14_SHA256_KRB5,
+ ];
+ 
+ pub(crate) static KEXES: LazyLock<HashMap<&'static Name, &(dyn KexType + Send + Sync)>> =
+@@ -334,6 +347,10 @@
+         h.insert(&ECDH_SHA2_NISTP384, &_ECDH_SHA2_NISTP384);
+         h.insert(&ECDH_SHA2_NISTP521, &_ECDH_SHA2_NISTP521);
+         h.insert(&NONE, &_NONE);
++        h.insert(&GSS_CURVE25519_SHA256_KRB5, &_CURVE25519);
++        h.insert(&GSS_NISTP256_SHA256_KRB5, &_ECDH_SHA2_NISTP256);
++        h.insert(&GSS_GROUP16_SHA512_KRB5, &_DH_G16_SHA512);
++        h.insert(&GSS_GROUP14_SHA256_KRB5, &_DH_G14_SHA256);
+         assert_eq!(ALL_KEX_ALGORITHMS.len(), h.len());
+         h
+     });
+diff -ruN '--exclude=Cargo.lock' '--exclude=REMOTISH-PATCH.*' russh-0.65.4/src/lib_inner.rs b/src/lib_inner.rs
+--- a/src/lib_inner.rs	2026-11-24 21:29:19.956766000 +0100
++++ b/src/lib_inner.rs	2026-11-24 21:29:20.782384600 +0100
+@@ -30,6 +30,11 @@
+ 
+ mod msg;
+ mod negotiation;
++// Remotish-tillägg (REMOTISH-PATCH.md): X.509-värdnycklar.
++mod x509_host;
++// Remotish-tillägg: GSS-nyckelutbyte och gssapi-keyex.
++pub mod gss_kex;
++pub use gss_kex::{GssKex, GssKexContext};
+ mod ssh_read;
+ mod sshbuffer;
+ 
+@@ -91,6 +96,10 @@
+     #[error("Key exchange init failed")]
+     KexInit,
+ 
++    /// Remotish-tillägg: fel i GSS-nyckelutbytet eller gssapi-keyex.
++    #[error("GSSAPI key exchange: {0}")]
++    GssKex(String),
++
+     /// Unknown algorithm name.
+     #[error("Unknown algorithm")]
+     UnknownAlgo,
+diff -ruN '--exclude=Cargo.lock' '--exclude=REMOTISH-PATCH.*' russh-0.65.4/src/msg.rs b/src/msg.rs
+--- a/src/msg.rs	2026-11-24 21:29:19.937403400 +0100
++++ b/src/msg.rs	2026-11-24 21:29:20.787897600 +0100
+@@ -46,6 +46,12 @@
+ pub const KEX_HYBRID_INIT: u8 = 30;
+ #[allow(dead_code)]
+ pub const KEX_HYBRID_REPLY: u8 = 31;
++// Remotish-tillägg: GSS-nyckelutbyte (RFC 4462 2.1).
++pub const KEXGSS_INIT: u8 = 30;
++pub const KEXGSS_CONTINUE: u8 = 31;
++pub const KEXGSS_COMPLETE: u8 = 32;
++pub const KEXGSS_HOSTKEY: u8 = 33;
++pub const KEXGSS_ERROR: u8 = 34;
+ 
+ // https://tools.ietf.org/html/rfc4250#section-4.1.2
+ pub const USERAUTH_REQUEST: u8 = 50;
+@@ -146,6 +152,9 @@
+             &[
+                 &[KEXINIT, KEX_ECDH_REPLY, NEWKEYS],
+                 &[KEXINIT, KEX_DH_GEX_GROUP, KEX_DH_GEX_REPLY, NEWKEYS],
++                // Remotish-tillägg: GSS-nyckelutbyte med och utan värdnyckel.
++                &[KEXINIT, KEXGSS_HOSTKEY, KEXGSS_COMPLETE, NEWKEYS],
++                &[KEXINIT, KEXGSS_COMPLETE, NEWKEYS],
+             ],
+         )
+     {
+diff -ruN '--exclude=Cargo.lock' '--exclude=REMOTISH-PATCH.*' russh-0.65.4/src/negotiation.rs b/src/negotiation.rs
+--- a/src/negotiation.rs	2026-11-24 21:29:20.022492600 +0100
++++ b/src/negotiation.rs	2026-11-24 21:29:20.784900900 +0100
+@@ -55,6 +55,11 @@
+     pub guessed_ignored: bool,
+     /// Whether `key` was negotiated as a certificate algorithm or not
+     pub(crate) host_key_is_certificate: bool,
++    /// Remotish-tillägg: förhandlad X.509-värdnyckelalgoritm (`x509v3-*`); `key` är då algoritmen
++    /// som certifikatets nyckel signerar med.
++    pub x509_host_key: Option<String>,
++    /// Remotish-tillägg: serverns certifikatkedja (användarcertifikatet först) vid X.509-värdnyckel.
++    pub x509_host_chain: Option<Vec<Vec<u8>>>,
+     // Prevent accidentally contructing [Names] without a [KeyCause]
+     // as strict kext algo is not sent during a rekey and hence the state
+     // of [strict_kex] cannot be known without a [KexCause].
+@@ -91,6 +96,10 @@
+     /// [`check_server_key`](crate::client::Handler::check_server_key))
+     /// — so turning it on is the caller's decision, never a default.
+     pub host_key_certificates: Cow<'static, [Algorithm]>,
++    /// Remotish-tillägg (REMOTISH-PATCH.md): X.509-värdnyckelalgoritmer (`x509v3-*`, RFC 6187) som
++    /// klienten erbjuder före `key`. Tomt som standard; kedjan kontrolleras av
++    /// [`check_server_x509`](crate::client::Handler::check_server_x509).
++    pub x509_host_keys: Cow<'static, [String]>,
+     /// Preferred symmetric ciphers.
+     pub cipher: Cow<'static, [cipher::Name]>,
+     /// Preferred MAC algorithms.
+@@ -213,6 +222,7 @@
+     pub const DEFAULT: Preferred = Preferred {
+         kex: Cow::Borrowed(SAFE_KEX_ORDER),
+         host_key_certificates: Cow::Borrowed(&[]),
++        x509_host_keys: Cow::Borrowed(&[]),
+         key: Cow::Borrowed(&[
+             Algorithm::Ed25519,
+             Algorithm::Ecdsa {
+@@ -240,6 +250,7 @@
+     pub const COMPRESSED: Preferred = Preferred {
+         kex: Cow::Borrowed(SAFE_KEX_ORDER),
+         host_key_certificates: Cow::Borrowed(&[]),
++        x509_host_keys: Cow::Borrowed(&[]),
+         key: Preferred::DEFAULT.key,
+         cipher: Cow::Borrowed(CIPHER_ORDER),
+         mac: Cow::Borrowed(SAFE_HMAC_ORDER),
+@@ -356,7 +367,28 @@
+                 .map(Algorithm::to_certificate_type)
+                 .collect::<Vec<_>>()
+         };
+-        let (key_both_first, key_algorithm, host_key_is_certificate) = if certificate_names
++        // Remotish-tillägg: X.509-värdnycklar (klienten) erbjuds först.
++        let x509_names: Vec<String> = if Self::is_server() { Vec::new() } else { pref.x509_host_keys.to_vec() };
++        let mut x509_host_key = None;
++        let (key_both_first, key_algorithm, host_key_is_certificate) = if !x509_names.is_empty() {
++            let advertised = x509_names
++                .iter()
++                .cloned()
++                .chain(certificate_names.iter().cloned())
++                .chain(possible_host_key_algos.iter().map(ToString::to_string))
++                .collect::<Vec<_>>();
++            let (both_first, name) = Self::select(&advertised[..], &key_list, AlgorithmKind::Key)?;
++            if x509_names.contains(&name) {
++                let plain = crate::x509_host::plain_algorithm(&name).ok_or(Error::KexInit)?;
++                x509_host_key = Some(name);
++                (both_first, plain, false)
++            } else if certificate_names.contains(&name) {
++                (both_first, Algorithm::new_certificate_ext(&name).map_err(|_| Error::KexInit)?, true)
++            } else {
++                let plain = possible_host_key_algos.iter().find(|a| a.to_string() == name).cloned().ok_or(Error::KexInit)?;
++                (both_first, plain, false)
++            }
++        } else if certificate_names
+             .is_empty()
+         {
+             let (both_first, algorithm) =
+@@ -447,6 +479,8 @@
+             client_compression,
+             server_compression,
+             host_key_is_certificate,
++            x509_host_key,
++            x509_host_chain: None,
+             // Ignore the next packet if (1) it follows and (2) it's not the correct guess.
+             ignore_guessed: follows && !(kex_both_first && key_both_first),
+             guessed_ignored: false,
+@@ -574,9 +608,10 @@
+         } else {
+             NameList(
+                 prefs
+-                    .host_key_certificates
++                    .x509_host_keys
+                     .iter()
+-                    .map(Algorithm::to_certificate_type)
++                    .cloned()
++                    .chain(prefs.host_key_certificates.iter().map(Algorithm::to_certificate_type))
+                     .chain(prefs.key.iter().map(ToString::to_string))
+                     .collect(),
+             )
+diff -ruN '--exclude=Cargo.lock' '--exclude=REMOTISH-PATCH.*' russh-0.65.4/src/x509_host.rs b/src/x509_host.rs
+--- a/src/x509_host.rs	1970-01-01 01:00:00.000000000 +0100
++++ b/src/x509_host.rs	2026-11-24 21:29:20.812069000 +0100
+@@ -0,0 +1,125 @@
++//! Remotish-tillägg (REMOTISH-PATCH.md): X.509-värdnycklar för klienten, RFC 6187
++//! (`x509v3-rsa2048-sha256`, `x509v3-ssh-rsa`, `x509v3-ecdsa-sha2-nistp256/384/521`) och det äldre
++//! `x509v3-sign-rsa`. Här tolkas bara bloben (certifikatkedjan) och signaturen; kedjan kontrolleras av
++//! [`Handler::check_server_x509`](crate::client::Handler::check_server_x509).
++
++use ssh_encoding::Decode;
++use ssh_key::public::{EcdsaPublicKey, KeyData, RsaPublicKey};
++use ssh_key::{Algorithm, EcdsaCurve, HashAlg, Mpint, PublicKey, Signature};
++
++use crate::Error;
++
++/// Algoritmen som certifikatets nyckel signerar med för ett X.509-värdnyckelnamn.
++pub(crate) fn plain_algorithm(name: &str) -> Option<Algorithm> {
++    Some(match name {
++        "x509v3-rsa2048-sha256" => Algorithm::Rsa { hash: Some(HashAlg::Sha256) },
++        "x509v3-ssh-rsa" | "x509v3-sign-rsa" => Algorithm::Rsa { hash: None },
++        "x509v3-ecdsa-sha2-nistp256" => Algorithm::Ecdsa { curve: EcdsaCurve::NistP256 },
++        "x509v3-ecdsa-sha2-nistp384" => Algorithm::Ecdsa { curve: EcdsaCurve::NistP384 },
++        "x509v3-ecdsa-sha2-nistp521" => Algorithm::Ecdsa { curve: EcdsaCurve::NistP521 },
++        _ => return None,
++    })
++}
++
++fn tlv(b: &[u8]) -> Option<(u8, &[u8], usize)> {
++    let tag = *b.first()?;
++    let first = *b.get(1)?;
++    let (len, hl) = if first < 0x80 {
++        (first as usize, 2)
++    } else {
++        let n = (first & 0x7f) as usize;
++        if n > 4 {
++            return None;
++        }
++        let mut l = 0usize;
++        for i in 0..n {
++            l = (l << 8) | *b.get(2 + i)? as usize;
++        }
++        (l, 2 + n)
++    };
++    Some((tag, b.get(hl..hl.checked_add(len)?)?, hl + len))
++}
++
++fn seq_items(mut b: &[u8]) -> Option<Vec<(u8, &[u8])>> {
++    let mut out = Vec::new();
++    while !b.is_empty() {
++        let (tag, body, used) = tlv(b)?;
++        out.push((tag, body));
++        b = b.get(used..)?;
++    }
++    Some(out)
++}
++
++/// Certifikatets publika nyckel (SubjectPublicKeyInfo: RSA eller EC P-256/384/521).
++pub(crate) fn certificate_key(cert: &[u8]) -> Option<PublicKey> {
++    let (_, cert_body, _) = tlv(cert)?;
++    let (_, tbs, _) = tlv(cert_body)?;
++    let fields = seq_items(tbs)?;
++    let idx = if fields.first()?.0 == 0xA0 { 6 } else { 5 };
++    let spki = seq_items(fields.get(idx)?.1)?;
++    let alg = seq_items(spki.first()?.1)?;
++    let bits = spki.get(1)?.1.get(1..)?; // första byten: oanvända bitar
++    let oid = alg.first()?.1;
++    const RSA: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x01];
++    const EC: &[u8] = &[0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01];
++    if oid == RSA {
++        let (_, rsa, _) = tlv(bits)?;
++        let items = seq_items(rsa)?;
++        let (n, e) = (items.first()?.1, items.get(1)?.1);
++        let key = RsaPublicKey::new(Mpint::from_positive_bytes(e), Mpint::from_positive_bytes(n)).ok()?;
++        Some(PublicKey::from(key))
++    } else if oid == EC {
++        Some(PublicKey::from(KeyData::from(EcdsaPublicKey::from_sec1_bytes(bits).ok()?)))
++    } else {
++        None
++    }
++}
++
++/// Värdnyckelbloben: certifikatkedjan (användarcertifikatet först) och dess publika nyckel.
++pub(crate) fn parse_blob(name: &str, blob: &[u8]) -> Result<(Vec<Vec<u8>>, PublicKey), Error> {
++    let chain = if name == "x509v3-sign-rsa" {
++        vec![blob.to_vec()]
++    } else {
++        let mut r = blob;
++        let alg = String::decode(&mut r)?;
++        if alg != name {
++            return Err(Error::KexInit);
++        }
++        let n = u32::decode(&mut r)? as usize;
++        if n == 0 || n > 16 {
++            return Err(Error::KexInit);
++        }
++        let mut chain = Vec::with_capacity(n);
++        for _ in 0..n {
++            chain.push(Vec::<u8>::decode(&mut r)?);
++        }
++        chain
++    };
++    let key = chain.first().and_then(|c| certificate_key(c)).ok_or(Error::KexInit)?;
++    match (plain_algorithm(name), key.algorithm()) {
++        (Some(Algorithm::Rsa { .. }), Algorithm::Rsa { .. }) => {}
++        (Some(a), b) if a == b => {}
++        _ => return Err(Error::KexInit),
++    }
++    Ok((chain, key))
++}
++
++/// Signaturen över utbytets hash: `string namn, string data`, där RSA-namnen är
++/// `rsa2048-sha256`, `ssh-rsa`, `x509v3-sign-rsa` (SHA-1) eller `rsa-sha2-*`, och ECDSA som RFC 5656.
++pub(crate) fn signature(name: &str, blob: &[u8]) -> Result<Signature, Error> {
++    let mut r = blob;
++    let sig_name = String::decode(&mut r)?;
++    let data = Vec::<u8>::decode(&mut r)?;
++    let algorithm = match plain_algorithm(name).ok_or(Error::KexInit)? {
++        Algorithm::Rsa { .. } => Algorithm::Rsa {
++            hash: match sig_name.as_str() {
++                "rsa2048-sha256" | "rsa-sha2-256" => Some(HashAlg::Sha256),
++                "rsa-sha2-512" => Some(HashAlg::Sha512),
++                "ssh-rsa" | "x509v3-sign-rsa" | "x509v3-ssh-rsa" => None,
++                _ => return Err(Error::WrongServerSig),
++            },
++        },
++        other => other,
++    };
++    Signature::new(algorithm, data).map_err(|_| Error::WrongServerSig)
++}

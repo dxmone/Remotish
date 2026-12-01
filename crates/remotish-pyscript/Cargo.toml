@@ -1,0 +1,47 @@
+[package]
+name = "remotish-pyscript"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+libc = "0.2.191"
+# VRALib (Connection/IRemoteExecute/IFileSystemObject): samma SSH-stack och värdnyckelformat som appen.
+regex = "1.13.2"
+chrono = "0.4.45"
+encoding_rs = "0.8.44"
+md-5 = "0.11.0"
+sha1 = "0.11.0"
+sha2 = "0.11.1"
+remotish-core = { version = "0.1.0", path = "../remotish-core" }
+remotish-session = { version = "0.1.0", path = "../remotish-session" }
+russh = { version = "0.65.4", default-features = false, features = ["ring", "rsa", "flate2"] }
+russh-sftp = "4.0.0"
+tokio = { version = "1.54.1", features = ["full"] }
+rustpython = { version = "0.6.0", default-features = false, features = ["stdlib", "freeze-stdlib", "host_env", "importlib", "stdio", "threading", "encodings"] }
+# Exakta lås: rustpython-codegen 0.6.0 bygger inte mot ruff-forkarna 0.16.10
+# (semver-brott uppströms). Används inte direkt i koden.
+# Obs: Cargo.lock måste dessutom låsa malachite-bigint till 0.12.0 (pymath
+# kräver "0" och skulle annars dra in 0.15 som inte är kompatibel):
+#   cargo update -p malachite-bigint@0.15.0 --precise 0.12.0
+rustpython-ruff_python_ast = "=0.16.5"
+rustpython-ruff_python_parser = "=0.16.5"
+rustpython-ruff_python_trivia = "=0.16.5"
+rustpython-ruff_source_file = "=0.16.5"
+rustpython-ruff_text_size = "=0.16.5"
+rustpython-vm = "0.6.0"
+
+# VBScript körs i Windows egen motor via Active Scripting (COM).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_Debug_ActiveScript",
+] }
+windows-core = "0.62.2"
+
+[dev-dependencies]
+futures = "0.3"
