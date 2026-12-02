@@ -226,6 +226,7 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
     height: 100%;
     background: var(--bg-elevated);
     border-right: 1px solid var(--border);
@@ -323,6 +324,7 @@
   }
   .tree {
     flex: 1;
+    min-height: 0;
     overflow: auto;
     padding: 2px 0 12px;
   }

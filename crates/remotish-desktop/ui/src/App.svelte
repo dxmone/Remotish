@@ -143,7 +143,7 @@
   .shell {
     display: grid;
     grid-template-columns: 52px var(--sidebar) 1fr;
-    grid-template-rows: 1fr 26px;
+    grid-template-rows: minmax(0, 1fr) 26px;
     height: 100%;
   }
   .rail {
@@ -215,6 +215,7 @@
   .side {
     position: relative;
     min-width: 0;
+    min-height: 0;
   }
   .resizer {
     position: absolute;

@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["tools/remotish-rdp", "vendor/russh", "vendor/sspi", "vendor/picky"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 license = "UNLICENSED"
 

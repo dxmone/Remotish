@@ -1050,3 +1050,38 @@ test("Dialogrutor och menyer ryms i fönstret: lång dialog (Ny synkmapp) scroll
     }
   });
 });
+
+test("Anslutningslistan scrollar när anslutningarna inte ryms i fönstret", async (t) => {
+  await withApp(t, async (app) => {
+    const { conns } = await roots(app);
+    for (let i = 0; i < 60; i++) {
+      await saveConnection(app, conns, `scroll-${String(i).padStart(2, "0")}`, { protocol: "Raw", host: "127.0.0.1", port: 1 });
+    }
+    await app.cdp.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 560, deviceScaleFactor: 1, mobile: false });
+    try {
+      await waitTree(app, "scroll-59");
+      await sleep(300);
+      const geo = await app.eval(`(() => {
+        const tree = document.querySelector("[role=tree]");
+        const side = document.querySelector(".sidebar").getBoundingClientRect();
+        const r = tree.getBoundingClientRect();
+        return { h: innerHeight, sideBottom: side.bottom, treeBottom: r.bottom, scroll: tree.scrollHeight, client: tree.clientHeight };
+      })()`);
+      t.diagnostic(JSON.stringify(geo));
+      assert.ok(geo.sideBottom <= geo.h && geo.treeBottom <= geo.h, `sidopanelen går utanför fönstret: ${JSON.stringify(geo)}`);
+      assert.ok(geo.scroll > geo.client, `listan ska kunna scrollas: ${JSON.stringify(geo)}`);
+      // Sista anslutningen nås genom att scrolla ned.
+      const last = await app.eval(`(() => {
+        const tree = document.querySelector("[role=tree]");
+        tree.scrollTop = tree.scrollHeight;
+        const items = [...tree.querySelectorAll("[data-testid=tree-item]")];
+        const r = items[items.length - 1].getBoundingClientRect();
+        const b = tree.getBoundingClientRect();
+        return { bottom: r.bottom, treeBottom: b.bottom, text: items[items.length - 1].textContent.trim() };
+      })()`);
+      assert.ok(last.bottom <= last.treeBottom + 1, `sista raden syns efter scroll: ${JSON.stringify(last)}`);
+    } finally {
+      await app.cdp.send("Emulation.clearDeviceMetricsOverride");
+    }
+  });
+});
