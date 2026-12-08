@@ -252,7 +252,13 @@ impl Controller {
     pub fn new(app: AppHandle) -> Self {
         let dir = data_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("default.remotish");
+        // Senast öppnade lokala miljöfil, annars standardfilen (databaser öppnas av webbvyn, se last_env.rs).
+        let path = crate::last_env::startup_local_path(&dir).unwrap_or_else(|| dir.join("default.remotish"));
+        let environment = if path == dir.join("default.remotish") {
+            "Lokal".to_string()
+        } else {
+            path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Lokal".into())
+        };
         let (backend, snapshot, status) = match LocalStore::open(&path).and_then(|s| s.load().map(|snap| (s, snap))) {
             Ok((store, snapshot)) => (Backend::Local { store, path: path.clone() }, snapshot, format!("Öppnade {}", path.display())),
             Err(e) => {
@@ -265,7 +271,7 @@ impl Controller {
             app,
             snapshot,
             backend,
-            environment: "Lokal".into(),
+            environment,
             runtime: tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build().expect("tokio-runtime"),
             sessions: SessionManager::default(),
             terminals: HashMap::new(),

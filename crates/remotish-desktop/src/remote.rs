@@ -14,6 +14,11 @@
 //! - huvud (12 byte): `0x52`, typ (1 = bild), bildbuffertens bredd u16, höjd u16, antal områden u16, löpnummer u32
 //! - per område (16 byte + data): x u16, y u16, b u16, h u16, kodning u8 (0 RGBA, 1 PNG, 2 JPEG), 3 byte utfyllnad, längd u32
 //!
+//! Muspekare (RDP): fjärrsidans pekare ritas inte in i bilden utan skickas som eget meddelande när
+//! den ändras, och vyn sätter den som CSS-pekare på canvasen. Då följer pekaren musen direkt, och
+//! det syns bara en. Meddelandet kvitteras inte: `0x50`, 1, typ u8 (0 standard, 1 dold, 2 bild),
+//! 1 byte utfyllnad, bredd u16, höjd u16, hotspot x u16, hotspot y u16, sedan PNG (RGBA) för typ 2.
+//!
 //! Urklipp (som i mstsc): text som fjärrsidan kopierar läggs i Windows urklipp; när Windows
 //! urklipp ändras erbjuds texten den fjärrsession som har fokus (och när en session får fokus).
 //! Kan stängas av med [`RemoteSettings::clipboard`].
@@ -25,7 +30,7 @@
 use crate::controller::{Controller, SessionInfo};
 use remotish_core::{ConnectionSettings, Protocol};
 use remotish_session::SessionEvent;
-use remotish_session::graphic::{Framebuffer, GraphicHandle, NamedKey, RemoteInput};
+use remotish_session::graphic::{Framebuffer, GraphicHandle, NamedKey, RemoteInput, RemotePointer};
 use remotish_session::manager::SessionId;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -364,6 +369,38 @@ pub fn frame_message(seq: u32, fb_size: (u16, u16), rects: &[EncodedRect]) -> Ve
     m
 }
 
+/// Bygger ett pekarmeddelande (se modulens dokumentation).
+pub fn pointer_message(p: &RemotePointer) -> Vec<u8> {
+    let mut m = vec![0x50, 1];
+    match p {
+        RemotePointer::Default => m.extend([0u8; 10]),
+        RemotePointer::Hidden => {
+            m.push(1);
+            m.extend([0u8; 9]);
+        }
+        RemotePointer::Bitmap { width, height, hotspot_x, hotspot_y, rgba } => {
+            m.extend([2, 0]);
+            for v in [width, height, hotspot_x, hotspot_y] {
+                m.extend(v.to_le_bytes());
+            }
+            m.extend(encode_png_rgba(rgba, *width, *height));
+        }
+    }
+    m
+}
+
+fn encode_png_rgba(rgba: &[u8], w: u16, h: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, u32::from(w), u32::from(h));
+    e.set_color(png::ColorType::Rgba);
+    e.set_depth(png::BitDepth::Eight);
+    if let Ok(mut wr) = e.write_header() {
+        let _ = wr.write_image_data(rgba);
+        let _ = wr.finish();
+    }
+    out
+}
+
 fn area(r: (u16, u16, u16, u16)) -> usize {
     r.2 as usize * r.3 as usize
 }
@@ -376,6 +413,8 @@ fn stream_loop(s: &Stream) {
     let mut last_ack_progress = Instant::now();
     let mut last_acked = 0;
     let mut last_send = Instant::now() - FRAME_INTERVAL;
+    // Senast skickade pekare: (bildbuffertens adress, pekarens generation).
+    let mut last_pointer: Option<(usize, u64)> = None;
     *s.thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::thread::current());
     while !s.stop.load(Ordering::Relaxed) {
         std::thread::park_timeout(POLL_INTERVAL);
@@ -384,6 +423,26 @@ fn stream_loop(s: &Stream) {
             std::thread::sleep(FRAME_INTERVAL - since);
         }
         let Some(channel) = s.channel.lock().unwrap_or_else(|e| e.into_inner()).clone() else { continue };
+        // Pekarbyten skickas direkt, utanför bildflödets kvittenser (en ny vy får pekaren igen).
+        {
+            if s.full.load(Ordering::Relaxed) {
+                last_pointer = None;
+            }
+            let fb = s.framebuffer();
+            let key = Arc::as_ptr(&fb) as usize;
+            let pointer = {
+                let f = fb.lock().unwrap_or_else(|e| e.into_inner());
+                (last_pointer != Some((key, f.pointer_generation))).then(|| (f.pointer_generation, f.pointer.clone()))
+            };
+            if let Some((generation, p)) = pointer {
+                if channel.send(InvokeResponseBody::Raw(pointer_message(&p))).is_err() {
+                    *s.channel.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    s.full.store(true, Ordering::Relaxed);
+                    continue;
+                }
+                last_pointer = Some((key, generation));
+            }
+        }
         let sent = s.sent.load(Ordering::Relaxed);
         let acked = s.acked.load(Ordering::Relaxed);
         if acked != last_acked {
@@ -1319,6 +1378,19 @@ mod tests {
         assert_eq!(strips, vec![(10, 20, 1920, 270), (10, 290, 1920, 270), (10, 560, 1920, 270), (10, 830, 1920, 270)]);
         let odd = split_strips((0, 0, 1000, 1001));
         assert_eq!(odd.iter().map(|r| r.3 as u32).sum::<u32>(), 1001);
+    }
+
+    #[test]
+    fn pointer_message_layout() {
+        assert_eq!(pointer_message(&RemotePointer::Default), [0x50, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(pointer_message(&RemotePointer::Hidden)[2], 1);
+        let m = pointer_message(&RemotePointer::Bitmap { width: 2, height: 1, hotspot_x: 1, hotspot_y: 0, rgba: vec![255, 0, 0, 128, 0, 0, 0, 0] });
+        assert_eq!(&m[..12], &[0x50, 1, 2, 0, 2, 0, 1, 0, 1, 0, 0, 0]);
+        let dec = png::Decoder::new(std::io::Cursor::new(&m[12..]));
+        let mut r = dec.read_info().expect("png");
+        let mut buf = vec![0; r.output_buffer_size().expect("storlek")];
+        r.next_frame(&mut buf).expect("ruta");
+        assert_eq!(buf, [255, 0, 0, 128, 0, 0, 0, 0]);
     }
 
     #[test]

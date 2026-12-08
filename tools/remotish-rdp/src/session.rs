@@ -34,7 +34,7 @@ use rustls::{ClientConnection, StreamOwned};
 use crate::clipboard::{self, ClipEvent, ClipQueue};
 use crate::known_hosts::{self, Check};
 use crate::net::{self, Event, PumpSock};
-use crate::output::{Damage, Output, Region};
+use crate::output::{Damage, Output, Pointer, Region};
 use crate::protocol::{Config, InputEvent};
 use crate::tls;
 
@@ -136,9 +136,11 @@ fn build_connector_config(c: &Config) -> ironrdp_connector::Config {
         license_cache: None,
         timezone_info: TimezoneInfo::default(),
         compression_type: Some(CompressionType::Rdp61),
-        // Pekaren ritas in i bildbufferten (mjukvarurendering), så appen behöver ingen egen.
+        // Pekaren ritas inte in i bilden: appen visar serverns pekarbild som lokal muspekare
+        // (som mstsc), så att den följer musen utan fördröjning. Inritad i bilden släpar den
+        // efter med en bildruta eller fler, och den lokala pekaren syns samtidigt.
         enable_server_pointer: true,
-        pointer_software_rendering: true,
+        pointer_software_rendering: false,
         multitransport_flags: None,
         support_dyn_vc_gfx_protocol: false,
     }
@@ -375,6 +377,8 @@ struct Active {
     /// Display Control används (av i konfigurationen, eller när servern struntat i en begäran).
     display_control: bool,
     connected_at: Instant,
+    /// Ny pekare från servern som ska skickas till appen (bara den senaste behövs).
+    pointer: Option<Pointer>,
 }
 
 /// Urklippets tillstånd i sessionen.
@@ -448,6 +452,7 @@ fn active_session(
         resize_sent: None,
         display_control: config.display_control,
         connected_at: Instant::now(),
+        pointer: None,
     };
 
     // Aktiv fas: icke-blockerande läsningar från kanalen.
@@ -525,6 +530,11 @@ fn active_session(
                     }));
                 }
             }
+        }
+
+        // Pekarbyte skickas direkt, före bilden.
+        if let Some(p) = a.pointer.take() {
+            o(out.pointer(&p))?;
         }
 
         // Urklipp och storleksbyte som väntar.
@@ -630,7 +640,11 @@ fn handle_outputs(
             ActiveStageOutput::SaveSessionInfo { logon_complete } => {
                 eprintln!("remotish-rdp: sessionsinfo (inloggning klar: {logon_complete})");
             }
-            // Pekarhändelser ritas redan in i bilden (mjukvarurendering); övrigt ignoreras.
+            // Pekaren visas av appen. Serverns positionsbyten ignoreras: den lokala pekaren går
+            // inte att flytta från webbvyn, och den följer redan musen.
+            ActiveStageOutput::PointerDefault => a.pointer = Some(Pointer::Default),
+            ActiveStageOutput::PointerHidden => a.pointer = Some(Pointer::Hidden),
+            ActiveStageOutput::PointerBitmap(p) => a.pointer = Some(Pointer::Bitmap(p)),
             _ => {}
         }
     }

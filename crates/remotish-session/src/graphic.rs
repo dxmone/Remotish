@@ -18,6 +18,43 @@ pub struct Framebuffer {
     /// Ändrade områden (x, y, b, h) sedan senaste [`Framebuffer::take_dirty`], så att ett
     /// gränssnitt kan skicka bara det som ändrats. Närliggande områden slås ihop.
     pub dirty: Vec<(u16, u16, u16, u16)>,
+    /// Fjärrsidans muspekare, som gränssnittet visar som lokal pekare (RDP). Ritas inte in i
+    /// `rgba`.
+    pub pointer: RemotePointer,
+    /// Ökar när `pointer` ändras.
+    pub pointer_generation: u64,
+}
+
+/// Muspekarens utseende enligt fjärrsidan.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum RemotePointer {
+    /// Systemets vanliga pil (även när fjärrsidan inte skickat någon pekare).
+    #[default]
+    Default,
+    /// Ingen pekare.
+    Hidden,
+    /// Egen bild: RGBA utan förmultiplicerad alfa, `hotspot` är klickpunkten i bilden.
+    Bitmap { width: u16, height: u16, hotspot_x: u16, hotspot_y: u16, rgba: Vec<u8> },
+}
+
+impl RemotePointer {
+    /// Avkodar hjälpprocessens pekarram (`[typ][b, h, hx, hy u16 LE][RGBA]`).
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        let u16le = |i: usize| u16::from_le_bytes([data[i], data[i + 1]]);
+        match *data.first()? {
+            0 => Some(Self::Default),
+            1 => Some(Self::Hidden),
+            2 if data.len() >= 9 => {
+                let (width, height) = (u16le(1), u16le(3));
+                let rgba = data[9..].to_vec();
+                if width == 0 || height == 0 || rgba.len() != usize::from(width) * usize::from(height) * 4 {
+                    return None;
+                }
+                Some(Self::Bitmap { width, height, hotspot_x: u16le(5).min(width - 1), hotspot_y: u16le(7).min(height - 1), rgba })
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Högst så många separata ändrade områden; fler slås ihop till ett omslutande.
@@ -39,6 +76,14 @@ fn near(a: (u16, u16, u16, u16), b: (u16, u16, u16, u16), gap: u32) -> bool {
 }
 
 impl Framebuffer {
+    /// Byter muspekare (räknar upp `pointer_generation` bara vid faktisk ändring).
+    pub fn set_pointer(&mut self, pointer: RemotePointer) {
+        if self.pointer != pointer {
+            self.pointer = pointer;
+            self.pointer_generation += 1;
+        }
+    }
+
     pub fn resize(&mut self, width: u16, height: u16) {
         self.width = width;
         self.height = height;

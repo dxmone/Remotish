@@ -2,6 +2,9 @@
 //
 // Meddelande (little endian): huvud 12 byte [0x52, 1, bredd u16, höjd u16, antal u16, löpnummer u32],
 // sedan per område 16 byte [x, y, b, h (u16), kodning u8 (0 RGBA, 1 PNG, 2 JPEG), 3 byte, längd u32] + data.
+//
+// Pekarmeddelande (RDP, kvitteras inte): 12 byte [0x50, 1, typ u8 (0 standard, 1 dold, 2 bild), 1 byte,
+// b, h, hotspot x, hotspot y (u16)], sedan PNG för typ 2. Blir CSS-pekaren på canvasen.
 
 export type FrameStats = { frames: number; rects: number; bytes: number; drawMs: number; maxDrawMs: number };
 
@@ -18,6 +21,8 @@ export class FrameRenderer {
     private onDrawn: (seq: number) => void,
     /** Bildbuffertens storlek ändrades. */
     private onSize: (w: number, h: number) => void,
+    /** Fjärrsidans muspekare som CSS-värde för `cursor`. */
+    private onPointer: (cursor: string) => void = () => {},
   ) {
     this.ctx = canvas.getContext("2d", { alpha: false })!;
   }
@@ -27,9 +32,28 @@ export class FrameRenderer {
     this.queue = this.queue.then(() => this.draw(data)).catch((e) => console.error("Remotish: kunde inte rita bild", e));
   }
 
+  private async pointer(buf: ArrayBuffer) {
+    const dv = new DataView(buf);
+    if (buf.byteLength < 12 || dv.getUint8(1) !== 1) return;
+    const kind = dv.getUint8(2);
+    if (kind === 1) return this.onPointer("none");
+    if (kind !== 2 || buf.byteLength <= 12) return this.onPointer("default");
+    const hx = dv.getUint16(8, true);
+    const hy = dv.getUint16(10, true);
+    const url = await new Promise<string>((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result as string);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(new Blob([new Uint8Array(buf, 12)], { type: "image/png" }));
+    });
+    // Webbvyn visar pekarbilder upp till 128×128; större faller tillbaka på standardpilen.
+    this.onPointer(`url("${url}") ${hx} ${hy}, default`);
+  }
+
   private async draw(buf: ArrayBuffer) {
     const t0 = performance.now();
     const dv = new DataView(buf);
+    if (buf.byteLength >= 1 && dv.getUint8(0) === 0x50) return this.pointer(buf);
     if (buf.byteLength < 12 || dv.getUint8(0) !== 0x52 || dv.getUint8(1) !== 1) return;
     const fw = dv.getUint16(2, true);
     const fh = dv.getUint16(4, true);

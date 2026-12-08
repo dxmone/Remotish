@@ -41,9 +41,9 @@
     {#if d.kind === "local"}
       <EnvFileDialog mode={d.create ? "local-create" : "local-open"} />
     {:else if d.kind === "rocket-file"}
-      <EnvFileDialog mode="rocket-file" initialPath={d.path ?? ""} />
+      <EnvFileDialog mode="rocket-file" initialPath={d.path ?? ""} initialError={d.error ?? ""} />
     {:else if d.kind === "sql"}
-      <SqlDialog prefill={d.prefill} name={d.name} />
+      <SqlDialog prefill={d.prefill} name={d.name} remember={d.remember} initialError={d.error ?? ""} />
     {:else if d.kind === "rocket-envs"}
       <RocketEnvsDialog />
     {:else if d.kind === "import-securecrt"}

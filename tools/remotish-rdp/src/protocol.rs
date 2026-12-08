@@ -17,6 +17,10 @@ pub const OUT_DESKTOP_RESIZE: u8 = 5;
 pub const OUT_CLIPBOARD: u8 = 6;
 /// Servern kan inte byta storlek under sessionen (ingen Display Control): bredd, höjd som begärdes.
 pub const OUT_RESIZE_UNSUPPORTED: u8 = 7;
+/// Serverns muspekare, som appen visar som lokal pekare: `[typ u8]` där 0 = standardpil,
+/// 1 = dold, 2 = bild följd av bredd, höjd, hotspot x, hotspot y (u16 LE) och RGBA (ej
+/// förmultiplicerad alfa).
+pub const OUT_POINTER: u8 = 8;
 
 // Ramtyper från appen till hjälpprocessen (stdin).
 pub const IN_KEY: u8 = 1;

@@ -7,6 +7,13 @@ import type { ItemRights, NodeKind, Protocol } from "./api";
 
 // ---------- miljöer ----------
 
+/** Vad starten ska göra med senast använda miljö (src/last_env.rs). */
+export type RestoreOutcome =
+  | { kind: "none" }
+  | { kind: "opened"; environment: string }
+  | { kind: "sql"; form: SqlForm; remember: boolean; error: string | null }
+  | { kind: "rocketFile"; path: string; error: string | null };
+
 export interface SqlForm {
   server: string;
   instance: string;
@@ -588,8 +595,12 @@ export const dataApi = {
 
   openLocal: (path: string, create: boolean) => invoke<void>("env_open_local", { path, create }),
   openDefault: () => invoke<void>("env_open_default"),
-  openRocketFile: (path: string, password: string) => invoke<void>("env_open_rocket_file", { path, password }),
-  openSql: (form: SqlForm) => invoke<number>("env_open_sql", { form }),
+  openRocketFile: (path: string, password: string, remember = false) => invoke<void>("env_open_rocket_file", { path, password, remember }),
+  openSql: (form: SqlForm, remember = false) => invoke<number>("env_open_sql", { form, remember }),
+  /** Öppnar senast använda databas/Rocket-filmiljö igen vid start (se src/last_env.rs). */
+  restore: () => invoke<RestoreOutcome>("env_restore"),
+  lastSql: () => invoke<{ form: SqlForm; remember: boolean } | null>("env_last_sql"),
+  lastRocketFile: () => invoke<{ path: string; password: string; remember: boolean } | null>("env_last_rocket_file"),
   sqlAuthTypes: () => invoke<{ code: number; label: string }[]>("env_sql_auth_types"),
   rocketEnvironments: (path?: string) => invoke<RocketEnvList>("env_rocket_list", { path: path ?? null }),
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   // Öppna/skapa en lokal Remotish-miljöfil, eller öppna en Rocket-filmiljö med miljölösenord.
+  import { onMount } from "svelte";
   import { HardDrive, FileLock2, TriangleAlert } from "@lucide/svelte";
   import Modal from "../Modal.svelte";
   import PathField from "./PathField.svelte";
@@ -8,12 +9,28 @@
   import { data } from "../../lib/data.svelte";
   import { app } from "../../lib/state.svelte";
 
-  let { mode, initialPath = "" }: { mode: "local-open" | "local-create" | "rocket-file"; initialPath?: string } = $props();
+  let {
+    mode,
+    initialPath = "",
+    initialError = "",
+  }: { mode: "local-open" | "local-create" | "rocket-file"; initialPath?: string; initialError?: string } = $props();
 
   let path = $state((() => initialPath)());
   let password = $state("");
+  /** Spara miljölösenordet (DPAPI-skyddat) så att miljön öppnas direkt vid nästa start. */
+  let remember = $state(false);
   let busy = $state(false);
-  let error = $state("");
+  let error = $state((() => initialError)());
+
+  onMount(async () => {
+    if (mode !== "rocket-file") return;
+    // Senast använda Rocket-filmiljö (med sparat lösenord) förifylls.
+    const last = await dataApi.lastRocketFile().catch(() => null);
+    if (!last || (path.trim() && path.trim().toLowerCase() !== last.path.toLowerCase())) return;
+    path = last.path;
+    password = last.password;
+    remember = last.remember;
+  });
 
   const rocket = $derived(mode === "rocket-file");
   const title = $derived(rocket ? "Öppna Rocket-filmiljö" : mode === "local-create" ? "Ny lokal miljöfil" : "Öppna lokal miljöfil");
@@ -30,7 +47,7 @@
     busy = true;
     error = "";
     try {
-      if (rocket) await dataApi.openRocketFile(path.trim(), password);
+      if (rocket) await dataApi.openRocketFile(path.trim(), password, remember);
       else {
         const create = mode === "local-create";
         const p = path.trim();
@@ -68,6 +85,10 @@
         <label for="env-pw">Miljölösenord</label>
         <input id="env-pw" class="input" type="password" bind:value={password} autocomplete="off" data-testid="env-password" />
       </div>
+      <label class="check"
+        ><input type="checkbox" bind:checked={remember} data-testid="env-remember" /> Kom ihåg lösenordet
+        <span class="sub">(krypterat för ditt Windows-konto; miljön öppnas direkt vid start)</span></label
+      >
     {/if}
     {#if error}
       <div class="form-error" role="alert" data-testid="env-error"><TriangleAlert size={15} /> {error}</div>

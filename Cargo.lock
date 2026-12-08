@@ -6863,7 +6863,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "remotish-app"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "chrono",
  "eframe",
@@ -6889,7 +6889,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -6902,7 +6902,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-desktop"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "chrono",
  "clipboard-win",
@@ -6932,7 +6932,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-import"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "remotish-core",
  "serde",
@@ -6943,7 +6943,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-pyscript"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "chrono",
  "encoding_rs",
@@ -6971,7 +6971,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-session"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "blowfish",
  "cryptoki",
@@ -7001,7 +7001,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-store-local"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "remotish-core",
  "rusqlite",
@@ -7011,7 +7011,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-store-rocket-file"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -7028,7 +7028,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-store-rocket-sql"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -7045,7 +7045,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-sync"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "keepass",
  "ldap3",
@@ -7057,7 +7057,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-term"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "chrono",
  "egui",
@@ -7067,7 +7067,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-transfer"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "sha2 0.11.1",
  "tempfile",

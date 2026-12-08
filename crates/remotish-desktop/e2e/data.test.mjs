@@ -116,6 +116,57 @@ test("ny anslutning via redigeraren syns i trädet och finns kvar efter omstart"
   }
 });
 
+test("senast öppnade miljöfil öppnas igen vid nästa start", async (t) => {
+  const dataDir = tmp();
+  const envFile = join(dataDir, "Kundmiljö.remotish");
+  let app = await App.launch({ dataDir });
+  try {
+    await app.invoke("env_open_local", { path: envFile, create: true });
+    await app.waitFor(`document.querySelector("[data-testid=environment-name]").textContent.includes("Kundmiljö")`, 10000, "miljöfilen öppnad");
+    await newConnection(app, { name: "Bara i kundmiljön", protocol: "LocalShell" });
+    await save(app, "Bara i kundmiljön");
+    await closeAndWait(app);
+
+    // Omstart: samma miljöfil, inte standardmiljön.
+    app = await App.launch({ dataDir });
+    await app.waitFor(`document.querySelector("[data-testid=environment-name]").textContent.includes("Kundmiljö")`, 10000, "miljöfilen öppnad igen");
+    await waitTree(app, "Bara i kundmiljön");
+    assert.equal((await app.invoke("app_info")).backend, "local");
+
+    // Byte till standardmiljön sparas också.
+    await app.click("[data-testid=env-switch]");
+    await app.click("text=Standardmiljö (lokal)");
+    await app.waitFor(`document.querySelector("[data-testid=environment-name]").textContent === "Lokal"`, 10000);
+    await closeAndWait(app);
+    app = await App.launch({ dataDir });
+    await app.waitFor(`document.querySelector("[data-testid=environment-name]").textContent === "Lokal"`, 10000, "standardmiljön");
+    assert.equal(await findNode(app, "Bara i kundmiljön"), null);
+  } finally {
+    await closeAndWait(app);
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("senast använda Rocket-databas: nås den inte vid start visas dialogen förifylld med felet", async (t) => {
+  const dataDir = tmp();
+  // Port 9 på loopback: ingen SQL Server, anslutningen nekas direkt.
+  const form = { server: "127.0.0.1", instance: "", port: "9", database: "SparadDb", auth: 0, username: "", password: "", token: "", trustCert: true };
+  writeFileSync(join(dataDir, "desktop-settings.json"), JSON.stringify({ lastEnvironment: { kind: "sql", form } }));
+  try {
+    await withApp(t, { dataDir }, async (app) => {
+      await app.waitForElement("[data-testid=sql-dialog]", 30000);
+      await app.waitForElement("[data-testid=sql-error]", 30000);
+      assert.equal(await app.eval(`document.querySelector("[data-testid=sql-database]").value`), "SparadDb");
+      assert.equal(await app.eval(`document.querySelector("[data-testid=sql-port]").value`), "9");
+      assert.equal((await app.invoke("app_info")).backend, "local");
+      await shot(app, "data-sql-restore-error.png");
+    });
+  } finally {
+    await sleep(1500);
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("redigera och anslut en lokal skal-anslutning", async (t) => {
   await withApp(t, async (app) => {
     await newConnection(app, { name: "Skal", protocol: "LocalShell" });
@@ -490,8 +541,9 @@ test("Rocket-databas på SQL Server: öppna, skapa anslutning och historik", asy
   const db = `RemotishE2E_${Date.now().toString(36)}`;
   const schema = createRocketDb(spec, db);
   t.diagnostic(`databas ${db} med ${schema}`);
+  const dataDir = tmp();
   try {
-    await withApp(t, async (app) => {
+    await withApp(t, { dataDir }, async (app) => {
       await app.click("[data-testid=env-switch]");
       await app.click("text=Rocket-databas (SQL Server)…");
       await app.fill("[data-testid=sql-server]", spec[0]);
@@ -501,6 +553,7 @@ test("Rocket-databas på SQL Server: öppna, skapa anslutning och historik", asy
       await app.fill("[data-testid=sql-auth]", "1");
       await app.fill("[data-testid=sql-user]", spec[2]);
       await app.fill("[data-testid=sql-password]", spec[3]);
+      await app.click("[data-testid=sql-remember]");
       await shot(app, "data-sql-dialog.png");
       await app.click("[data-testid=sql-ok]");
       await app.waitFor(`document.querySelector("[data-testid=environment-name]").textContent.includes(${JSON.stringify(db)})`, 30000, "Rocket-databasen öppnad");
@@ -535,8 +588,26 @@ test("Rocket-databas på SQL Server: öppna, skapa anslutning och historik", asy
       await app.waitFor(`document.querySelector("[data-testid=environment-name]").textContent === "Lokal"`, 10000);
       await app.waitFor(`window.__TAURI_INTERNALS__.invoke("sessions_list").then(l => l.length === 0)`, 5000, "sessionerna stängda");
       assert.equal(await app.eval(`document.querySelectorAll("[data-testid=tab][data-view=terminal]").length`), 0);
+      // Tillbaka till databasen: dialogen är förifylld med senaste databasen och det sparade lösenordet.
+      await app.click("[data-testid=env-switch]");
+      await app.click("text=Rocket-databas (SQL Server)…");
+      await app.waitFor(`document.querySelector("[data-testid=sql-database]")?.value === ${JSON.stringify(db)}`, 10000, "förifylld databas");
+      assert.equal(await app.eval(`document.querySelector("[data-testid=sql-password]").value`), spec[3]);
+      await app.click("[data-testid=sql-ok]");
+      await app.waitFor(`document.querySelector("[data-testid=environment-name]").textContent.includes(${JSON.stringify(db)})`, 30000, "Rocket-databasen öppnad igen");
     });
+    // Omstart: databasen öppnas direkt, utan dialog.
+    await sleep(1500);
+    await withApp(t, { dataDir }, async (app) => {
+      await app.waitFor(`document.querySelector("[data-testid=environment-name]").textContent.includes(${JSON.stringify(db)})`, 30000, "Rocket-databasen öppnad vid start");
+      assert.equal((await app.invoke("app_info")).backend, "rocket-sql");
+      assert.equal(await app.eval(`!!document.querySelector("[data-testid=sql-dialog]")`), false);
+      await waitTree(app, "SQL-anslutning");
+    });
+    const prefs = readFileSync(join(dataDir, "desktop-settings.json"), "utf8");
+    assert.ok(!prefs.includes(spec[3]), "lösenordet sparas inte i klartext");
   } finally {
+    rmSync(dataDir, { recursive: true, force: true });
     try {
       sqlcmd(spec, "master", `ALTER DATABASE [${db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [${db}]`);
     } catch {

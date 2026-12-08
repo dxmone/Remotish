@@ -5,12 +5,12 @@
 //!
 //! Protokoll (båda riktningarna `[u8 typ][u32 LE längd][data]`, efter en inledande JSON-rad på stdin):
 //! - ut: 1 Status(text), 2 Connected(w,h), 3 Rect(x,y,w,h,RGBA), 4 Closed(fel eller tomt), 5 DesktopResize(w,h),
-//!   6 Clipboard(UTF-8), 7 ResizeUnsupported(w,h)
+//!   6 Clipboard(UTF-8), 7 ResizeUnsupported(w,h), 8 Pointer(0 standard | 1 dold | 2 b,h,hx,hy,RGBA)
 //! - in: 1 Key(scancode,extended,down), 2 MouseMove(x,y), 3 MouseButton(knapp,down), 4 Wheel(delta,horisontell),
 //!   5 Unicode(kodpunkt,down), 6 Resize(w,h,skalning), 7 Clipboard(UTF-8), 9 Close
 
 use crate::SessionEvent;
-use crate::graphic::{Framebuffer, GraphicHandle, RemoteInput};
+use crate::graphic::{Framebuffer, GraphicHandle, RemoteInput, RemotePointer};
 use remotish_core::ConnectionSettings;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -271,6 +271,11 @@ async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 }
                 6 => { let _ = events.send(SessionEvent::RemoteClipboard(String::from_utf8_lossy(&data).into_owned())); }
                 7 if data.len() >= 4 => { let _ = events.send(SessionEvent::ResizeUnsupported(u16le(&data, 0), u16le(&data, 2))); }
+                8 => {
+                    if let Some(p) = RemotePointer::decode(&data) {
+                        fb.lock().unwrap().set_pointer(p);
+                    }
+                }
                 _ => {}
             }
         }
@@ -361,6 +366,9 @@ mod tests {
         assert_eq!(got, [3, 2, 0, 0, 0, 0, 1]);
         helper_out.write_all(&encode_frame(6, "fjärr".as_bytes())).await.unwrap();
         helper_out.write_all(&encode_frame(7, &[0x40, 6, 0x84, 3])).await.unwrap();
+        let mut pointer = vec![2, 2, 0, 1, 0, 1, 0, 9, 0];
+        pointer.extend([1, 2, 3, 4, 5, 6, 7, 8]);
+        helper_out.write_all(&encode_frame(8, &pointer)).await.unwrap();
         helper_out.write_all(&encode_frame(4, b"")).await.unwrap();
         assert_eq!(task.await.unwrap(), Ok(()));
         assert_eq!(ev_rx.recv().await, Some(SessionEvent::Status("Ansluter".into())));
@@ -369,5 +377,19 @@ mod tests {
         assert_eq!(ev_rx.recv().await, Some(SessionEvent::ResizeUnsupported(1600, 900)));
         let f = fb.lock().unwrap();
         assert_eq!((f.width, f.height, f.non_black_pixels()), (4, 2, 4));
+        assert_eq!(
+            f.pointer,
+            RemotePointer::Bitmap { width: 2, height: 1, hotspot_x: 1, hotspot_y: 0, rgba: vec![1, 2, 3, 4, 5, 6, 7, 8] },
+            "hotspot klipps mot bilden"
+        );
+        assert_eq!(f.pointer_generation, 1);
+    }
+
+    #[test]
+    fn pointer_decoding() {
+        assert_eq!(RemotePointer::decode(&[0]), Some(RemotePointer::Default));
+        assert_eq!(RemotePointer::decode(&[1]), Some(RemotePointer::Hidden));
+        assert_eq!(RemotePointer::decode(&[2, 1, 0, 1, 0, 0, 0, 0, 0, 9]), None, "för lite bilddata");
+        assert_eq!(RemotePointer::decode(&[]), None);
     }
 }

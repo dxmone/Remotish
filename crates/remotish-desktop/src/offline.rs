@@ -512,7 +512,17 @@ pub fn env_offline_info(form: SqlForm) -> R<Option<OfflineInfo>> {
 
 #[tauri::command]
 pub fn env_open_sql_offline(state: State<Shared>, form: SqlForm) -> R<usize> {
-    state.lock().open_offline(form)
+    let n = state.lock().open_offline(form.clone())?;
+    // Nästa start försöker databasen igen (och erbjuder kopian om den inte nås). Ett sparat
+    // lösenord för samma databas behålls.
+    let dir = data_dir();
+    let keep = crate::last_env::load(&dir)
+        .and_then(|e| e.sql_form())
+        .is_some_and(|(f, saved)| saved && cache_key(&f) == cache_key(&form));
+    if !keep {
+        crate::last_env::remember(&dir, crate::last_env::LastEnvironment::sql(&form, false));
+    }
+    Ok(n)
 }
 
 #[tauri::command]

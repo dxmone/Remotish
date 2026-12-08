@@ -193,10 +193,18 @@ pub fn env_sql_auth_types() -> Vec<AuthOption> {
     SqlAuthType::ALL.iter().map(|a| AuthOption { code: *a as i32, label: a.label() }).collect()
 }
 
+/// Ansluter till en Rocket-databas och byter miljö; sparas som senaste miljö (med lösenordet om
+/// `remember`, se last_env.rs).
+#[tauri::command]
+pub async fn env_open_sql(state: State<'_, Shared>, form: SqlForm, remember: Option<bool>) -> R<usize> {
+    let n = open_sql(&state, form.clone()).await?;
+    crate::last_env::remember(&data_dir(), crate::last_env::LastEnvironment::sql(&form, remember.unwrap_or(false)));
+    Ok(n)
+}
+
 /// Ansluter till en Rocket-databas och byter miljö. Körs i kontrollerns tokio-runtime; låset
 /// hålls inte under väntan.
-#[tauri::command]
-pub async fn env_open_sql(state: State<'_, Shared>, form: SqlForm) -> R<usize> {
+pub async fn open_sql(state: &State<'_, Shared>, form: SqlForm) -> R<usize> {
     let target = form.target()?;
     let name = format!("{} / {}", target.server, target.database);
     let offline = crate::offline::OfflineTarget { form: form.clone(), name: name.clone() };
@@ -230,19 +238,33 @@ pub async fn env_open_sql(state: State<'_, Shared>, form: SqlForm) -> R<usize> {
 
 // ---------- lokala filer och Rocket-filmiljöer ----------
 
+fn remember_local(path: &Path) {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    crate::last_env::remember(&data_dir(), crate::last_env::LastEnvironment::Local { path: path.display().to_string() });
+}
+
 #[tauri::command]
 pub fn env_open_local(state: State<Shared>, path: String, create: bool) -> R<()> {
-    state.lock().open_local(Path::new(path.trim()), create)
+    let path = Path::new(path.trim());
+    state.lock().open_local(path, create)?;
+    remember_local(path);
+    Ok(())
 }
 
 #[tauri::command]
 pub fn env_open_default(state: State<Shared>) -> R<()> {
-    state.lock().open_local(&data_dir().join("default.remotish"), true)
+    let path = data_dir().join("default.remotish");
+    state.lock().open_local(&path, true)?;
+    remember_local(&path);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn env_open_rocket_file(state: State<Shared>, path: String, password: String) -> R<()> {
-    state.lock().open_rocket_file(Path::new(path.trim()), &password)
+pub fn env_open_rocket_file(state: State<Shared>, path: String, password: String, remember: Option<bool>) -> R<()> {
+    let path = Path::new(path.trim());
+    state.lock().open_rocket_file(path, &password)?;
+    crate::last_env::remember(&data_dir(), crate::last_env::LastEnvironment::rocket_file(path, &password, remember.unwrap_or(false)));
+    Ok(())
 }
 
 // ---------- Rockets miljölista ----------

@@ -67,6 +67,8 @@ enum Frame {
     DesktopResize(u16, u16),
     Clipboard(String),
     ResizeUnsupported(u16, u16),
+    /// Serverns muspekare: typ (0 standard, 1 dold, 2 bild), bildens bredd och höjd.
+    Pointer(u8, u16, u16),
     Eof,
 }
 
@@ -116,6 +118,18 @@ fn read_frames(mut out: impl Read, tx: mpsc::Sender<Frame>) {
             7 => {
                 assert_eq!(len, 4);
                 Frame::ResizeUnsupported(u16_at(0), u16_at(2))
+            }
+            8 => {
+                assert!(len >= 1, "Pointer saknar typ");
+                if p[0] == 2 {
+                    assert!(len >= 9, "Pointer-huvud");
+                    let (w, h) = (u16_at(1), u16_at(3));
+                    assert_eq!(len, 9 + usize::from(w) * usize::from(h) * 4, "Pointer-längd");
+                    Frame::Pointer(2, w, h)
+                } else {
+                    assert_eq!(len, 1);
+                    Frame::Pointer(p[0], 0, 0)
+                }
             }
             other => panic!("okänd ramtyp {other}"),
         };
@@ -269,6 +283,8 @@ struct Screen {
     rects: usize,
     /// Mottagna Clipboard-ramar.
     clipboard: Vec<String>,
+    /// Mottagna Pointer-ramar (typ, bredd, höjd).
+    pointers: Vec<(u8, u16, u16)>,
 }
 
 impl Screen {
@@ -281,6 +297,7 @@ impl Screen {
             covered: vec![false; w * h],
             rects: 0,
             clipboard: Vec::new(),
+            pointers: Vec::new(),
         }
     }
 
@@ -343,6 +360,7 @@ fn pump_until(h: &Helper, screen: &mut Screen, timeout: Duration, mut done: impl
             Some(Frame::Status(_)) => {}
             Some(Frame::DesktopResize(w, hh)) => *screen = Screen::new(w, hh),
             Some(Frame::Clipboard(text)) => screen.clipboard.push(text),
+            Some(Frame::Pointer(k, w, hh)) => screen.pointers.push((k, w, hh)),
             Some(Frame::ResizeUnsupported(w, hh)) => panic!("storleksbyte {w}x{hh} stöds inte"),
             Some(Frame::Closed(e)) => panic!("sessionen stängdes oväntat: {e:?}"),
             Some(Frame::Eof) => panic!("oväntad EOF"),
@@ -363,7 +381,7 @@ fn close_normally(h: &mut Helper, screen: &mut Screen) {
                 break;
             }
             Some(Frame::Rect { x, y, w, h: hh, rgba }) => screen.apply(x, y, w, hh, &rgba),
-            Some(Frame::Status(_) | Frame::Clipboard(_)) => {}
+            Some(Frame::Status(_) | Frame::Clipboard(_) | Frame::Pointer(..)) => {}
             Some(Frame::DesktopResize(w, hh)) => *screen = Screen::new(w, hh),
             other => panic!("väntade Closed, fick {other:?}"),
         }
@@ -406,7 +424,10 @@ fn login_graphics_input_and_close() {
         screen.rects
     );
 
-    // Indata: musrörelser (pekaren ritas i bilden → nya rects), klick, hjul, tangenter.
+    // Pekaren ritas inte i bilden utan kommer som egna ramar (som appen visar som lokal pekare).
+    eprintln!("pekare: {:?}", screen.pointers);
+
+    // Indata: musrörelser, klick (högerklicksmenyn ger nya rects), hjul, tangenter.
     let before = screen.rects;
     for i in 0..20u16 {
         h.mouse_move(300 + i * 20, 300 + i * 10);
@@ -653,7 +674,7 @@ fn display_control_resize() {
                     assert!(sent.elapsed() < Duration::from_secs(13), "svaret dröjde {:?}", sent.elapsed());
                     break "stöds inte";
                 }
-                Some(Frame::Status(_) | Frame::Clipboard(_)) => {}
+                Some(Frame::Status(_) | Frame::Clipboard(_) | Frame::Pointer(..)) => {}
                 other => panic!("väntade svar på storleksbyte, fick {other:?}"),
             }
         };
@@ -688,7 +709,7 @@ fn display_control_resize() {
         match h.next(deadline) {
             Some(Frame::ResizeUnsupported(w, hh)) => break Some((w, hh)),
             Some(Frame::Rect { x, y, w, h: hh, rgba }) => screen.apply(x, y, w, hh, &rgba),
-            Some(Frame::Status(_) | Frame::Clipboard(_)) => {}
+            Some(Frame::Status(_) | Frame::Clipboard(_) | Frame::Pointer(..)) => {}
             _ => break None,
         }
     };
@@ -755,7 +776,7 @@ fn display_control_resize_on_same_connection() {
                     screen = Screen::new(w, hh);
                     break;
                 }
-                Some(Frame::Status(_) | Frame::Clipboard(_)) => {}
+                Some(Frame::Status(_) | Frame::Clipboard(_) | Frame::Pointer(..)) => {}
                 Some(Frame::ResizeUnsupported(w, hh)) => {
                     panic!("servern ska stödja Display Control, men {w}x{hh} gav ResizeUnsupported")
                 }

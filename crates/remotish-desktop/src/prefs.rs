@@ -33,6 +33,9 @@ pub struct Prefs {
     /// även efter omstart. Se script_more.rs.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window_caption: Option<String>,
+    /// Senast öppnade miljö, som öppnas igen vid start (se last_env.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_environment: Option<crate::last_env::LastEnvironment>,
 }
 
 fn prefs_path(dir: &Path) -> PathBuf {

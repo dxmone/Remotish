@@ -6,7 +6,7 @@ use ironrdp_pdu::geometry::InclusiveRectangle;
 use ironrdp_session::image::DecodedImage;
 
 use crate::protocol::{
-    self, OUT_CLIPBOARD, OUT_CLOSED, OUT_CONNECTED, OUT_DESKTOP_RESIZE, OUT_RECT, OUT_RESIZE_UNSUPPORTED, OUT_STATUS,
+    self, OUT_CLIPBOARD, OUT_CLOSED, OUT_CONNECTED, OUT_DESKTOP_RESIZE, OUT_POINTER, OUT_RECT, OUT_RESIZE_UNSUPPORTED, OUT_STATUS,
 };
 
 pub struct Output {
@@ -50,6 +50,25 @@ impl Output {
         self.w.flush()
     }
 
+    /// Serverns muspekare (se `protocol::OUT_POINTER`). Spolas direkt så att pekaren byter form
+    /// utan att vänta på nästa bild.
+    pub fn pointer(&mut self, pointer: &Pointer) -> io::Result<()> {
+        self.scratch.clear();
+        match pointer {
+            Pointer::Default => self.scratch.push(0),
+            Pointer::Hidden => self.scratch.push(1),
+            Pointer::Bitmap(p) => {
+                self.scratch.push(2);
+                for v in [p.width, p.height, p.hotspot_x, p.hotspot_y] {
+                    self.scratch.extend_from_slice(&v.to_le_bytes());
+                }
+                self.scratch.extend_from_slice(&p.bitmap_data);
+            }
+        }
+        protocol::write_frame(&mut self.w, OUT_POINTER, &self.scratch)?;
+        self.w.flush()
+    }
+
     pub fn closed(&mut self, error: &str) -> io::Result<()> {
         protocol::write_frame(&mut self.w, OUT_CLOSED, error.as_bytes())?;
         self.w.flush()
@@ -64,6 +83,14 @@ impl Output {
     pub fn flush(&mut self) -> io::Result<()> {
         self.w.flush()
     }
+}
+
+/// Muspekarens utseende enligt servern.
+#[derive(Debug, Clone)]
+pub enum Pointer {
+    Default,
+    Hidden,
+    Bitmap(std::sync::Arc<ironrdp_graphics::pointer::DecodedPointer>),
 }
 
 /// Region med exklusiv höger/nederkant.

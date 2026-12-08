@@ -16,8 +16,8 @@ import type { TreeNode } from "./api";
 
 export type DataDialog =
   | { kind: "local"; create: boolean }
-  | { kind: "rocket-file"; path?: string }
-  | { kind: "sql"; prefill?: import("./api-data").SqlForm; name?: string }
+  | { kind: "rocket-file"; path?: string; error?: string }
+  | { kind: "sql"; prefill?: import("./api-data").SqlForm; name?: string; remember?: boolean; error?: string }
   | { kind: "rocket-envs" }
   | { kind: "import-securecrt" }
   | { kind: "import-securecrt-xml" }
@@ -98,13 +98,34 @@ class DataState {
     this.refreshEnvironmentExtras();
     dataEvents.environmentChanged(() => this.onEnvironmentChanged());
     dataEvents.offlineSync(() => this.open({ kind: "offline-sync" }));
-    // Genvägens argument (`-connect:<id>`): anslut när webbvyn startat.
-    dataApi.startupConnect().then(
-      (req) => {
-        if (req) app.passwordRequest = req;
-      },
-      (e) => app.toast(String(e), "error"),
+    // Senast använda miljö först, sedan genvägens argument (`-connect:<id>`), som kan peka på ett
+    // objekt i den miljön.
+    this.restoreEnvironment().finally(() =>
+      dataApi.startupConnect().then(
+        (req) => {
+          if (req) app.passwordRequest = req;
+        },
+        (e) => app.toast(String(e), "error"),
+      ),
     );
+  }
+
+  /** Öppnar senast använda Rocket-databas eller Rocket-filmiljö igen (lokala filer öppnas redan av backenden). */
+  private async restoreEnvironment() {
+    let r: import("./api-data").RestoreOutcome;
+    try {
+      r = await dataApi.restore();
+    } catch (e) {
+      app.toast(String(e), "error");
+      return;
+    }
+    if (r.kind === "opened") {
+      await this.checkSync();
+    } else if (r.kind === "sql") {
+      this.open({ kind: "sql", prefill: r.form, remember: r.remember, error: r.error ?? undefined, name: `${r.form.server} / ${r.form.database}` });
+    } else if (r.kind === "rocketFile") {
+      this.open({ kind: "rocket-file", path: r.path, error: r.error ?? undefined });
+    }
   }
 
   async refreshUndo() {

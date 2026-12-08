@@ -8,13 +8,20 @@
   import { data } from "../../lib/data.svelte";
   import { app } from "../../lib/state.svelte";
 
-  let { prefill, name = "" }: { prefill?: SqlForm; name?: string } = $props();
+  let {
+    prefill,
+    name = "",
+    remember: rememberInitial = false,
+    initialError = "",
+  }: { prefill?: SqlForm; name?: string; remember?: boolean; initialError?: string } = $props();
 
   const blank: SqlForm = { server: "localhost", instance: "", port: "", database: "", auth: 0, username: "", password: "", token: "", trustCert: true };
   let f = $state<SqlForm>((() => ({ ...blank, ...(prefill ?? {}) }))());
   let auths = $state<{ code: number; label: string }[]>([]);
   let busy = $state(false);
-  let error = $state("");
+  let error = $state((() => initialError)());
+  /** Spara lösenordet/token (DPAPI-skyddat) så att databasen öppnas direkt vid nästa start. */
+  let remember = $state((() => rememberInitial)());
   /** Databasen kunde inte nås men en offlinekopia finns. */
   let offline = $state<import("../../lib/api-data").OfflineInfo | null>(null);
 
@@ -39,6 +46,16 @@
 
   onMount(async () => {
     auths = (await app.run(() => dataApi.sqlAuthTypes())) ?? [];
+    if (!prefill) {
+      // Senast använda databas förifylls (med sparat lösenord).
+      const last = await dataApi.lastSql().catch(() => null);
+      if (last) {
+        f = { ...blank, ...last.form };
+        remember = last.remember;
+      }
+    }
+    // Starten kunde inte nå databasen: erbjud offlinekopian direkt.
+    if (initialError) offline = await dataApi.offlineInfo($state.snapshot(f)).catch(() => null);
   });
 
   async function submit(e: Event) {
@@ -48,7 +65,7 @@
     error = "";
     offline = null;
     try {
-      const n = await dataApi.openSql($state.snapshot(f));
+      const n = await dataApi.openSql($state.snapshot(f), remember && (usesPassword || usesToken));
       app.toast(`Öppnade Rocket-databasen ${f.database} (${n} objekt)`, "success");
       data.close();
       await data.checkSync();
@@ -108,6 +125,12 @@
     {:else}
       <p class="help">Ansluter som den inloggade Windows-användaren ({app.info?.user ?? ""}).</p>
     {/if}
+    {#if usesPassword || usesToken}
+      <label class="check"
+        ><input type="checkbox" bind:checked={remember} data-testid="sql-remember" /> Kom ihåg {usesToken ? "token" : "lösenordet"}
+        <span class="sub">(krypterat för ditt Windows-konto; databasen öppnas direkt vid start)</span></label
+      >
+    {/if}
     <label class="check"><input type="checkbox" bind:checked={f.trustCert} /> Lita på serverns certifikat <span class="sub">(självsignerade certifikat)</span></label>
     {#if error}
       <div class="form-error" role="alert" data-testid="sql-error"><TriangleAlert size={15} /> {error}</div>
@@ -127,7 +150,7 @@
   </form>
   {#snippet footer()}
     <span class="footer-hint">
-      {#if busy}<span class="spinner"></span> Ansluter till {f.server}…{:else}<Database size={14} /> Lösenordet sparas inte{/if}
+      {#if busy}<span class="spinner"></span> Ansluter till {f.server}…{:else}<Database size={14} /> Databasen öppnas igen vid nästa start{/if}
     </span>
     <button class="btn" onclick={() => data.close()} disabled={busy}>Avbryt</button>
     <button class="btn primary" type="submit" form="sql" disabled={!ready || busy} data-testid="sql-ok">Anslut</button>

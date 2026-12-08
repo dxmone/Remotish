@@ -26,6 +26,8 @@
   let info = $state<RemoteInfo | null>(null);
   let settings = $state<RemoteSettings>({ autoRecord: false, recordDir: null, clipboard: true });
   let fbSize = $state<[number, number]>([0, 0]);
+  /** Fjärrsidans muspekare (CSS `cursor`), se frames.ts. */
+  let remoteCursor = $state("default");
   let hasFrame = $state(false);
   let mode = $state<"fit" | "native">((localStorage.getItem("remotish-remote-scale") as "fit" | "native") ?? "fit");
   let fullscreen = $state(false);
@@ -282,6 +284,7 @@
         remoteApi.ack(id, seq);
       },
       (w, h) => (fbSize = [w, h]),
+      (c) => (remoteCursor = c),
     );
     remoteApi.attach(id, (data) => renderer?.push(data)).catch((e) => app.toast(errorText(e), "error"));
     refreshInfo();
@@ -427,6 +430,7 @@
         class:hidden={!hasFrame}
         style:width="{display.w}px"
         style:height="{display.h}px"
+        style:cursor={remoteCursor}
         tabindex="0"
         data-testid="remote-canvas"
         onkeydown={onKeyDown}

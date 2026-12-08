@@ -8,6 +8,7 @@ mod controller;
 // Miljöer och datahantering
 mod editor;
 mod envs;
+mod last_env;
 mod extapps;
 mod logs;
 mod multi;
@@ -100,6 +101,9 @@ fn main() {
             envs::env_open_default,
             envs::env_open_rocket_file,
             envs::env_open_sql,
+            last_env::env_restore,
+            last_env::env_last_sql,
+            last_env::env_last_rocket_file,
             envs::env_sql_auth_types,
             envs::env_rocket_list,
             envs::import_defaults,
