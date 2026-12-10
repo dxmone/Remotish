@@ -851,7 +851,7 @@ impl RemotishApp {
                     let line = format!("\r\n\x1b[33m[{}]\x1b[0m\r\n", tab.status);
                     tab.term.feed(line.as_bytes());
                 }
-                SessionEvent::RemoteClipboard(_) | SessionEvent::ResizeUnsupported(..) => {}
+                SessionEvent::RemoteClipboard(_) | SessionEvent::ResizeUnsupported(..) | SessionEvent::LoggedOff => {}
             }
         }
         any

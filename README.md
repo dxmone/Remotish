@@ -105,7 +105,7 @@ skrivbordets mus. `-RocketPassword` behövs bara för kompatibilitetstesterna mo
 ## Om projektet
 
 - **Webbplats:** [ishstack.stcloud.se](https://ishstack.stcloud.se)
-- **Källkod:** <https://github.com/dxmone/Remoteish>
+- **Källkod:** <https://github.com/dxmone/Remotish>
 - **Upphovsman:** Thomas Strömberg with AI Antigravity, Claude and Codex
 
 **Den här programvaran är AI-genererad.** Koden har skrivits med AI-verktygen Antigravity, Claude och Codex.

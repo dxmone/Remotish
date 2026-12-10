@@ -388,6 +388,8 @@ impl Controller {
         let n = cache.snapshot.items.len();
         let target = OfflineTarget { form, name: cache.name.clone() };
         let mut snapshot = cache.snapshot.clone();
+        // Andras privata objekt (äldre kopior) tas bort.
+        let _ = crate::vault::prepare_loaded(&mut snapshot, &data_dir(), &target.form);
         // Kopian är en Rocket-databas: blocken i Rockets format skrivs även offline (äldre kopior saknar flaggan).
         snapshot.rocket_native_blocks = true;
         for c in &queue {
@@ -542,9 +544,10 @@ pub async fn env_reconnect(state: State<'_, Shared>) -> R<bool> {
         };
         let target = target.clone();
         let t = target.form.target()?;
+        let form = target.form.clone();
         let job = c.runtime.spawn(async move {
             let mut store = RocketSqlStore::connect(&t).await.map_err(|e| e.to_string())?;
-            let snapshot = store.load().await.map_err(|e| e.to_string())?;
+            let snapshot = crate::vault::load_sql(&mut store, &form).await?;
             Ok::<_, String>((store, snapshot))
         });
         (target, job)
@@ -612,12 +615,13 @@ pub async fn offline_sync_apply(state: State<'_, Shared>, selected: Vec<usize>) 
         (store.clone(), t.clone(), changes, skipped, c.runtime.handle().clone())
     };
     let applied = changes.len();
+    let form = target.form.clone();
     let job = job_rt.spawn(async move {
         let mut s = store.lock().await;
         if !changes.is_empty() {
             s.apply(&changes).await.map_err(|e| e.to_string())?;
         }
-        s.load().await.map_err(|e| e.to_string())
+        crate::vault::load_sql(&mut s, &form).await
     });
     match job.await.map_err(|e| e.to_string())? {
         Ok(snapshot) => {

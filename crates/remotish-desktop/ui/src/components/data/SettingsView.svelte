@@ -1,10 +1,12 @@
 <script lang="ts">
   // Inställningssidan: tema, nedladdningskatalog, var data och known_hosts ligger, och version.
-  import { Sun, Moon, FolderOpen, HardDrive, ShieldCheck, Info, Database, RotateCcw } from "@lucide/svelte";
+  import logo from "../../assets/logo.png";
+  import { Sun, Moon, FolderOpen, HardDrive, ShieldCheck, Info, Database, RotateCcw, RefreshCw, Download } from "@lucide/svelte";
+  import { onMount } from "svelte";
   import "./forms.css";
   import PathField from "./PathField.svelte";
   import HostKeysDialog from "./HostKeysDialog.svelte";
-  import { dataApi, type ConnectionSettings, type SettingsInfo, type WolSettings } from "../../lib/api-data";
+  import { dataApi, updateApi, type ConnectionSettings, type SettingsInfo, type UpdateState, type WolSettings } from "../../lib/api-data";
   import { crtApi } from "../../lib/api-crt";
   import { app, type Tab } from "../../lib/state.svelte";
   import { data } from "../../lib/data.svelte";
@@ -32,11 +34,36 @@
   // Om-rutan: länkarna öppnas i standardwebbläsaren (via Windows skal, som "Visa"-knapparna),
   // aldrig i appens webbvy.
   const WEBSITE = "https://ishstack.stcloud.se";
-  const GITHUB = "https://github.com/dxmone/Remoteish";
+  const GITHUB = "https://github.com/dxmone/Remotish";
   function openExternal(e: MouseEvent, url: string) {
     e.preventDefault();
     app.run(() => dataApi.openExternal(url));
   }
+
+  // Uppdateringar (updater.rs): automatisk sökning och nedladdning, eller manuellt.
+  let upd = $state<UpdateState | null>(null);
+  onMount(() => {
+    updateApi.state().then((s) => (upd = s)).catch(() => {});
+    const off = updateApi.onState((s) => (upd = s));
+    return () => off.then((f) => f());
+  });
+  async function setAuto(auto: boolean) {
+    const s = await app.run(() => updateApi.setAuto(auto));
+    if (s) upd = s;
+  }
+  async function checkUpdate() {
+    const s = await app.run(() => updateApi.check());
+    if (s) {
+      upd = s;
+      if (!s.available) app.toast(`Remotish ${s.current} är den senaste versionen`, "success");
+    }
+  }
+  async function downloadUpdate() {
+    const s = await app.run(() => updateApi.download());
+    if (s) upd = s;
+    if (s?.available?.downloaded) dispatchEvent(new CustomEvent("remotish-update-ready", { detail: s.available }));
+  }
+  const mb = (n: number) => (n / 1048576).toFixed(1).replace(".", ",") + " MB";
 
   let info = $state<SettingsInfo | null>(null);
   /** Värdnyckelhanteraren (globala SSH-värdnycklar). */
@@ -179,6 +206,45 @@
       </div>
     </section>
 
+    <section class="card" data-testid="settings-update">
+      <h2>Uppdateringar</h2>
+      {#if upd}
+        <div class="row">
+          <div class="lbl"><div class="name">Uppdatera automatiskt</div><div class="desc">Söker efter nya versioner på GitHub när appen startar och var sjätte timme, laddar ner dem och frågar om de ska installeras nu eller senare.</div></div>
+          <input type="checkbox" checked={upd.auto} disabled={upd.portable} onchange={(e) => setAuto(e.currentTarget.checked)} data-testid="update-auto" />
+        </div>
+        <div class="row">
+          <div class="lbl" data-testid="update-status">
+            {#if upd.checking}
+              <div class="name">Söker efter uppdateringar…</div>
+            {:else if upd.downloading}
+              <div class="name">Laddar ner Remotish {upd.available?.version}…</div>
+              <div class="desc">{mb(upd.received)}{#if upd.available?.size} av {mb(upd.available.size)}{/if}</div>
+            {:else if upd.available}
+              <div class="name">Remotish {upd.available.version} finns{upd.available.downloaded ? " och är nedladdad" : ""}</div>
+              <div class="desc">Du har {upd.current}. <a href={upd.available.page} onclick={(e) => openExternal(e, upd!.available!.page)} data-testid="update-page">Vad är nytt?</a></div>
+            {:else}
+              <div class="name">Remotish {upd.current}</div>
+              <div class="desc">{upd.checked ? "Det här är den senaste versionen." : "Sök efter en nyare version."}</div>
+            {/if}
+            {#if upd.error}<div class="desc warn" data-testid="update-error">{upd.error}</div>{/if}
+            {#if upd.portable}<div class="desc">Den portabla versionen uppdateras genom att packa upp den nya versionen från releasesidan.</div>{/if}
+          </div>
+          <div class="act">
+            {#if upd.available && !upd.portable}
+              {#if upd.available.downloaded}
+                <button class="btn primary" onclick={() => app.run(() => updateApi.install())} data-testid="update-install">Installera nu</button>
+              {:else}
+                <button class="btn primary" disabled={upd.downloading} onclick={downloadUpdate} data-testid="update-download"><Download size={14} /> Ladda ner</button>
+              {/if}
+            {:else}
+              <button class="btn" disabled={upd.checking || upd.downloading} onclick={checkUpdate} data-testid="update-check"><RefreshCw size={14} /> Sök efter uppdateringar</button>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    </section>
+
     {#if info}
       <section class="card">
         <h2>Miljö och data</h2>
@@ -211,11 +277,7 @@
 
       <section class="card about" data-testid="about">
         <div class="logo" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="34" height="34">
-            <defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c83ff" /><stop offset="1" stop-color="#22d3ee" /></linearGradient></defs>
-            <rect x="1" y="1" width="30" height="30" rx="8" fill="url(#sg)" />
-            <path d="M9 11l5.5 5L9 21M17 21h6" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
+          <img src={logo} width="40" height="40" alt="" />
         </div>
         <div class="about-text">
           <div class="name">Remotish <span data-testid="settings-version">{info.version}</span></div>
@@ -226,7 +288,7 @@
             <dt>Upphovsman</dt>
             <dd data-testid="about-author">Thomas Strömberg with AI Antigravity, Claude and Codex</dd>
             <dt>Källkod</dt>
-            <dd><a href={GITHUB} onclick={(e) => openExternal(e, GITHUB)} data-testid="about-github">github.com/dxmone/Remoteish</a></dd>
+            <dd><a href={GITHUB} onclick={(e) => openExternal(e, GITHUB)} data-testid="about-github">github.com/dxmone/Remotish</a></dd>
           </dl>
           <p class="ai-notice" data-testid="about-ai-notice">Den här programvaran är AI-genererad: koden är skriven med AI-verktygen Antigravity, Claude och Codex.</p>
         </div>
@@ -332,6 +394,9 @@
     min-width: 0;
     overflow-wrap: anywhere;
     user-select: text;
+  }
+  .row > .act {
+    flex-shrink: 0;
   }
   dd.act {
     user-select: none;

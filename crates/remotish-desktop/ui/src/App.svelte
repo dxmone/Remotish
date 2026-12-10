@@ -1,5 +1,6 @@
 <script lang="ts">
   // Huvudlayout: aktivitetsremsa, sidopanel, flikar med sessioner och statusfält.
+  import logo from "./assets/logo.png";
   import { onMount } from "svelte";
   import { Network, Command, Sun, Moon, Settings2, ArrowRightLeft, ScrollText, RefreshCw, History } from "@lucide/svelte";
   import Sidebar from "./components/Sidebar.svelte";
@@ -12,11 +13,52 @@
   import { data } from "./lib/data.svelte";
   import ScriptDialogs from "./components/term/ScriptDialogs.svelte";
   import SshPrompts from "./components/term/SshPrompts.svelte";
+  import UpdatePrompt from "./components/UpdatePrompt.svelte";
   import { term } from "./lib/term-state.svelte";
 
   let sidebarWidth = $state(Number(localStorage.getItem("remotish-sidebar") ?? 300));
   let sidebarOpen = $state(true);
   let sidebar = $state<Sidebar>();
+  // Dölj automatiskt: panelen tar ingen plats, visas ovanpå när pekaren vilar på anslutningsikonen och
+  // döljs igen när pekaren lämnar den eller när en anslutning öppnas.
+  let pinned = $state(localStorage.getItem("remotish-sidebar-autohide") !== "1");
+  let peek = $state(false);
+  let hideTimer: ReturnType<typeof setTimeout> | undefined;
+  const sideVisible = $derived(pinned ? sidebarOpen : peek);
+
+  function togglePin() {
+    pinned = !pinned;
+    localStorage.setItem("remotish-sidebar-autohide", pinned ? "0" : "1");
+    sidebarOpen = true;
+    peek = false;
+  }
+  function showPeek() {
+    clearTimeout(hideTimer);
+    if (!pinned) peek = true;
+  }
+  /** Döljer panelen strax efter att pekaren lämnat den – inte medan en meny eller dialog från den är öppen. */
+  function leavePeek() {
+    clearTimeout(hideTimer);
+    if (pinned) return;
+    hideTimer = setTimeout(() => {
+      const busy = document.querySelector(".side:hover, .rail-nav:hover, [role=menu], [role=dialog], [role=alertdialog]");
+      if (!busy) peek = false;
+    }, 350);
+  }
+  // En ny flik eller en lösenordsfråga (en anslutning öppnas) döljer panelen.
+  let tabCount = 0;
+  $effect(() => {
+    const n = app.tabs.length;
+    if (n > tabCount && !pinned) peek = false;
+    tabCount = n;
+  });
+  $effect(() => {
+    if (app.passwordRequest && !pinned) peek = false;
+  });
+  function toggleSidebar() {
+    if (pinned) sidebarOpen = !sidebarOpen;
+    else peek = !peek;
+  }
 
   onMount(() => {
     app.init();
@@ -27,10 +69,11 @@
     if (mod && e.key.toLowerCase() === "k") {
       app.paletteOpen = true;
     } else if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
-      sidebarOpen = true;
+      if (pinned) sidebarOpen = true;
+      else showPeek();
       queueMicrotask(() => sidebar?.focusSearch());
     } else if (mod && e.key.toLowerCase() === "b") {
-      sidebarOpen = !sidebarOpen;
+      toggleSidebar();
     } else if (mod && e.key === "Tab") {
       const i = app.tabs.findIndex((t) => t.key === app.active);
       const next = app.tabs[(i + (e.shiftKey ? -1 : 1) + app.tabs.length) % app.tabs.length];
@@ -73,16 +116,12 @@
     {/each}
   </div>
 {:else}
-<div class="shell" style:--sidebar="{sidebarOpen ? sidebarWidth : 0}px">
+<div class="shell" style:--sidebar="{pinned && sidebarOpen ? sidebarWidth : 0}px" style:--sidebar-w="{sidebarWidth}px">
   <nav class="rail" aria-label="Huvudmeny">
     <div class="logo" title="Remotish">
-      <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
-        <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c83ff" /><stop offset="1" stop-color="#22d3ee" /></linearGradient></defs>
-        <rect x="1" y="1" width="30" height="30" rx="8" fill="url(#g)" />
-        <path d="M9 11l5.5 5L9 21M17 21h6" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round" />
-      </svg>
+      <img src={logo} width="28" height="28" alt="" />
     </div>
-    <button class="rail-btn" class:on={sidebarOpen} title="Anslutningar (Ctrl+B)" aria-label="Anslutningar" onclick={() => (sidebarOpen = !sidebarOpen)}><Network size={20} /></button>
+    <button class="rail-btn rail-nav" class:on={sideVisible} title="Anslutningar (Ctrl+B)" aria-label="Anslutningar" data-testid="rail-connections" onclick={toggleSidebar} onmouseenter={showPeek} onmouseleave={leavePeek}><Network size={20} /></button>
     <button class="rail-btn" title="Sök och anslut (Ctrl+K)" aria-label="Sök och anslut" onclick={() => (app.paletteOpen = true)}><Command size={20} /></button>
     <button class="rail-btn" class:on={app.tabs.find((t) => t.key === app.active)?.view === "transfer"} title="Filöverföring" aria-label="Filöverföring" onclick={() => app.openTab({ key: "transfer", view: "transfer", title: "Filöverföring" })}><ArrowRightLeft size={20} /></button>
     <button class="rail-btn" class:on={app.tabs.find((t) => t.key === app.active)?.view === "scripts"} title="Skript" aria-label="Skript" onclick={() => app.openTab({ key: "scripts", view: "scripts", title: "Skript" })}><ScrollText size={20} />{#if term.scripts.running.length}<span class="rail-badge">{term.scripts.running.length}</span>{/if}</button>
@@ -97,14 +136,16 @@
     <button class="rail-btn" class:on={app.tabs.find((t) => t.key === app.active)?.view === "settings"} title="Inställningar" aria-label="Inställningar" onclick={() => data.openSettings()}><Settings2 size={20} /></button>
   </nav>
 
-  {#if sidebarOpen}
-    <div class="side">
-      <Sidebar bind:this={sidebar} />
+  {#if pinned ? sidebarOpen : true}
+    <!-- I läget Dölj automatiskt finns panelen kvar (menyer och dialoger behålls) men visas bara vid behov. -->
+    <div class="side" class:overlay={!pinned} class:shown={!pinned && peek} data-testid="sidebar" data-autohide={!pinned} data-visible={sideVisible} role="presentation" onmouseenter={showPeek} onmouseleave={leavePeek}>
+      <Sidebar bind:this={sidebar} {pinned} ontogglepin={togglePin} />
       <div class="resizer" role="separator" aria-orientation="vertical" onpointerdown={startResize}></div>
     </div>
   {/if}
 
-  <main class="main">
+  <!-- Klick i flikytan döljer en automatiskt visad panel. -->
+  <main class="main" onpointerdown={() => !pinned && (peek = false)}>
     <!-- Flikar, flikgrupper och sida vid sida (TabArea.svelte). -->
     <TabArea />
   </main>
@@ -126,7 +167,7 @@
 {#if app.paletteOpen}<CommandPalette />{/if}
 <ScriptDialogs />
 <SshPrompts />
-{#if sessionWindowId === null}<DataLayer />{/if}
+{#if sessionWindowId === null}<DataLayer /><UpdatePrompt />{/if}
 
 <div class="toasts" aria-live="polite">
   {#each app.toasts as t (t.id)}
@@ -141,6 +182,7 @@
     background: var(--bg);
   }
   .shell {
+    position: relative;
     display: grid;
     grid-template-columns: 52px var(--sidebar) 1fr;
     grid-template-rows: minmax(0, 1fr) 26px;
@@ -217,6 +259,24 @@
     min-width: 0;
     min-height: 0;
   }
+  /* Dölj automatiskt: ovanpå flikarna, utan transform (menyerna är position: fixed). */
+  .side.overlay {
+    position: absolute;
+    top: 0;
+    bottom: 26px;
+    left: 52px;
+    width: var(--sidebar-w);
+    z-index: 30;
+    visibility: hidden;
+    opacity: 0;
+    box-shadow: var(--shadow-lg);
+    transition: opacity var(--fast) var(--ease), visibility 0s linear var(--fast);
+  }
+  .side.overlay.shown {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity var(--fast) var(--ease);
+  }
   .resizer {
     position: absolute;
     top: 0;
@@ -230,6 +290,8 @@
     background: var(--accent-soft);
   }
   .main {
+    grid-column: 3;
+    grid-row: 1;
     display: flex;
     flex-direction: column;
     min-width: 0;

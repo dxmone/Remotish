@@ -659,6 +659,8 @@ export const dataApi = {
   sessionWindows: () => invoke<{ label: string; session: number | null; x: number; y: number; visible: boolean; focused: boolean }[]>("session_windows"),
   connectAsOptions: (id: string) => invoke<ConnectAsOptions>("connect_as_options", { id }),
   /** "Anslut som": ingen inloggning, en inloggningsuppgift eller en tillfällig. */
+  /** "Anslut som" för flera markerade: samma inloggning för alla. */
+  connectManyAs: (ids: string[], connectAs: ConnectAs) => invoke<import("./api").PasswordRequest[]>("connect_many_as", { ids, connectAs }),
   connectAs: (id: string, connectAs: ConnectAs) => invoke<import("./api").PasswordRequest | null>("connect_as", { id, connectAs }),
   connectWithProtocol: (id: string, protocol: string) => invoke<import("./api").PasswordRequest | null>("connect_with_protocol", { id, protocol }),
   connectDefaultBrowser: (id: string) => invoke<string>("connect_default_browser", { id }),
@@ -837,3 +839,39 @@ export function defaultApp(): ExtAppSettings {
     Title: "",
   };
 }
+
+// ---------- uppdateringar (src/updater.rs) ----------
+
+export interface UpdateAvailable {
+  version: string;
+  notes: string;
+  page: string;
+  asset: string;
+  size: number;
+  /** Installationsprogrammet är nedladdat och kontrollerat. */
+  downloaded: boolean;
+}
+
+export interface UpdateState {
+  current: string;
+  auto: boolean;
+  portable: boolean;
+  checking: boolean;
+  downloading: boolean;
+  received: number;
+  checked: boolean;
+  available: UpdateAvailable | null;
+  error: string | null;
+}
+
+export const updateApi = {
+  state: () => invoke<UpdateState>("update_state"),
+  setAuto: (auto: boolean) => invoke<UpdateState>("update_set_auto", { auto }),
+  check: () => invoke<UpdateState>("update_check"),
+  download: () => invoke<UpdateState>("update_download"),
+  postpone: () => invoke<void>("update_postpone"),
+  install: () => invoke<void>("update_install"),
+  onState: (f: (s: UpdateState) => void): Promise<UnlistenFn> => listen("update-state", (e) => f(e.payload as UpdateState)),
+  /** Automatisk uppdatering: en ny version är nedladdad och kan installeras. */
+  onReady: (f: (a: UpdateAvailable) => void): Promise<UnlistenFn> => listen("update-ready", (e) => f(e.payload as UpdateAvailable)),
+};

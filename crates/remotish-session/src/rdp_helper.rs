@@ -271,6 +271,7 @@ async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 }
                 6 => { let _ = events.send(SessionEvent::RemoteClipboard(String::from_utf8_lossy(&data).into_owned())); }
                 7 if data.len() >= 4 => { let _ = events.send(SessionEvent::ResizeUnsupported(u16le(&data, 0), u16le(&data, 2))); }
+                9 => { let _ = events.send(SessionEvent::LoggedOff); }
                 8 => {
                     if let Some(p) = RemotePointer::decode(&data) {
                         fb.lock().unwrap().set_pointer(p);
@@ -369,12 +370,15 @@ mod tests {
         let mut pointer = vec![2, 2, 0, 1, 0, 1, 0, 9, 0];
         pointer.extend([1, 2, 3, 4, 5, 6, 7, 8]);
         helper_out.write_all(&encode_frame(8, &pointer)).await.unwrap();
+        // Användaren loggade ut ur Windows: LoggedOff före Closed.
+        helper_out.write_all(&encode_frame(9, b"")).await.unwrap();
         helper_out.write_all(&encode_frame(4, b"")).await.unwrap();
         assert_eq!(task.await.unwrap(), Ok(()));
         assert_eq!(ev_rx.recv().await, Some(SessionEvent::Status("Ansluter".into())));
         assert_eq!(ev_rx.recv().await, Some(SessionEvent::Connected));
         assert_eq!(ev_rx.recv().await, Some(SessionEvent::RemoteClipboard("fjärr".into())));
         assert_eq!(ev_rx.recv().await, Some(SessionEvent::ResizeUnsupported(1600, 900)));
+        assert_eq!(ev_rx.recv().await, Some(SessionEvent::LoggedOff));
         let f = fb.lock().unwrap();
         assert_eq!((f.width, f.height, f.non_black_pixels()), (4, 2, 4));
         assert_eq!(

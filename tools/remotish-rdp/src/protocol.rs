@@ -21,6 +21,8 @@ pub const OUT_RESIZE_UNSUPPORTED: u8 = 7;
 /// 1 = dold, 2 = bild följd av bredd, höjd, hotspot x, hotspot y (u16 LE) och RGBA (ej
 /// förmultiplicerad alfa).
 pub const OUT_POINTER: u8 = 8;
+/// Användaren loggade ut ur Windows i sessionen (Set Error Info `LogoffByUser`); följs av Closed.
+pub const OUT_LOGGED_OFF: u8 = 9;
 
 // Ramtyper från appen till hjälpprocessen (stdin).
 pub const IN_KEY: u8 = 1;

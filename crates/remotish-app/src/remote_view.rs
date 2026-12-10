@@ -141,7 +141,7 @@ impl RemoteTab {
                         None => "Frånkopplad".into(),
                     };
                 }
-                SessionEvent::Data(_) | SessionEvent::RemoteClipboard(_) | SessionEvent::ResizeUnsupported(..) => {}
+                SessionEvent::Data(_) | SessionEvent::RemoteClipboard(_) | SessionEvent::ResizeUnsupported(..) | SessionEvent::LoggedOff => {}
             }
         }
         let generation = self.handle.framebuffer.lock().map(|f| f.generation).unwrap_or(0);

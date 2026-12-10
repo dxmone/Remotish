@@ -46,6 +46,17 @@ pub enum Outcome {
     Normal,
     /// Fel eller serverinitierad frånkoppling; texten skickas i Closed.
     Error(String),
+    /// Användaren loggade ut ur Windows i sessionen (inte en frånkoppling): appen stänger fliken.
+    LoggedOff,
+}
+
+/// Är frånkopplingen en utloggning som användaren själv gjorde i sessionen (Start → Logga ut)?
+/// Servern skickar då Set Error Info `LogoffByUser`. En vanlig frånkoppling, tidsgräns eller en
+/// administratör som loggar ut någon annan räknas inte.
+pub fn is_user_logoff(reason: &GracefulDisconnectReason) -> bool {
+    use ironrdp_pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode};
+    matches!(reason, GracefulDisconnectReason::Other(d)
+        if *d == ErrorInfo::ProtocolIndependentCode(ProtocolIndependentCode::LogoffByUser).description())
 }
 
 /// Kerberos stöds inte; NTLM räcker. sspi anropar bara detta för KDC-trafik.
@@ -617,6 +628,9 @@ fn handle_outputs(
                 if a.closing_deadline.is_some() {
                     return Ok(Some(Outcome::Normal));
                 }
+                if is_user_logoff(&reason) {
+                    return Ok(Some(Outcome::LoggedOff));
+                }
                 let text = match reason {
                     // Servern skickar "user requested" även när t.ex. en annan anslutning tar över sessionen.
                     GracefulDisconnectReason::UserInitiated => "Servern avslutade sessionen".to_owned(),
@@ -1066,4 +1080,32 @@ fn check_resize_answered(a: &mut Active, out: &mut Output) -> Result<(), String>
             .map_err(|e| io_err("Kunde inte skriva till stdout", e))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod logoff_tests {
+    use super::*;
+    use ironrdp_pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode};
+
+    fn info(code: ProtocolIndependentCode) -> GracefulDisconnectReason {
+        GracefulDisconnectReason::Other(ErrorInfo::ProtocolIndependentCode(code).description())
+    }
+
+    #[test]
+    fn bara_egen_utloggning_stanger_fliken() {
+        assert!(is_user_logoff(&info(ProtocolIndependentCode::LogoffByUser)));
+        // Frånkopplingar och andras utloggningar ska lämna fliken kvar.
+        for code in [
+            ProtocolIndependentCode::RpcInitiatedDisconnectByuser,
+            ProtocolIndependentCode::RpcInitiatedDisconnect,
+            ProtocolIndependentCode::RpcInitiatedLogoff,
+            ProtocolIndependentCode::IdleTimeout,
+            ProtocolIndependentCode::DisconnectedByOtherconnection,
+            ProtocolIndependentCode::ServerShutdown,
+        ] {
+            assert!(!is_user_logoff(&info(code)), "{code:?}");
+        }
+        assert!(!is_user_logoff(&GracefulDisconnectReason::UserInitiated));
+        assert!(!is_user_logoff(&GracefulDisconnectReason::ServerInitiated));
+    }
 }

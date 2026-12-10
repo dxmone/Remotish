@@ -9,6 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, rmSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { App, withApp, waitForSession, needServer, repoRoot, sleep, sqlcmd, createRocketDb } from "./harness.mjs";
@@ -634,7 +635,7 @@ test("inställningssidan och skärmbilder av redigeraren i båda teman", async (
     assert.equal(about.author, "Thomas Strömberg with AI Antigravity, Claude and Codex");
     assert.match(about.notice, /AI-genererad/);
     assert.match(about.notice, /Antigravity, Claude och Codex/);
-    assert.equal(about.github, "https://github.com/dxmone/Remoteish");
+    assert.equal(about.github, "https://github.com/dxmone/Remotish");
     assert.doesNotMatch(about.all, /SecureCRT|Rocket Remote Desktop/, `produktnamn bara i import-/miljödelarna: …${about.all.match(/.{0,80}(SecureCRT|Rocket Remote Desktop).{0,80}/)?.[0]}…`);
     // Länkkommandot tar bara http(s)-adresser utan skaltecken (anropas här bara med ogiltiga adresser).
     for (const bad of ["file:///C:/Windows/System32/calc.exe", "https://x.se/&calc", "cmd.exe"]) {
@@ -665,4 +666,71 @@ test("inställningssidan och skärmbilder av redigeraren i båda teman", async (
     await app.click(`${E}[data-testid=proto-Rdp]`);
     await shot(app, "data-editor-rdp.png");
   });
+});
+
+test("uppdateringar: automatisk sökning och nedladdning frågar Installera nu/Senare; manuell sökning, kontrollsumma", async (t) => {
+  // En lokal server i stället för GitHub (REMOTISH_UPDATE_URL); installationen startas aldrig.
+  const payload = Buffer.from("MZ" + "remotish-update-test".repeat(5000));
+  const sha = createHash("sha256").update(payload).digest("hex");
+  let release = { tag: "v99.0.0", digest: `sha256:${sha}` };
+  const srv = http.createServer((req, res) => {
+    const port = srv.address().port;
+    if (req.url === "/latest") {
+      const name = `Remotish_${release.tag.slice(1)}_x64-setup.exe`;
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({
+        tag_name: release.tag, body: "Nytt", html_url: `http://127.0.0.1:${port}/page`, draft: false, prerelease: false,
+        assets: [
+          { name: `Remotish_${release.tag.slice(1)}_x64_en-US.msi`, browser_download_url: `http://127.0.0.1:${port}/msi`, size: 1 },
+          { name, browser_download_url: `http://127.0.0.1:${port}/setup`, size: payload.length, digest: release.digest },
+        ],
+      }));
+    } else if (req.url === "/setup") {
+      res.end(payload);
+    } else {
+      res.statusCode = 404;
+      res.end();
+    }
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  try {
+    await withApp(t, { env: { REMOTISH_UPDATE_URL: `http://127.0.0.1:${srv.address().port}/latest` } }, async (app) => {
+      await app.click(`button[aria-label="Inställningar"]`);
+      await app.waitForElement("[data-testid=update-auto]");
+      assert.equal(await app.eval(`document.querySelector("[data-testid=update-auto]").checked`), false, "av som standard");
+
+      // Automatisk uppdatering: söker direkt, laddar ner och frågar.
+      await app.click("[data-testid=update-auto]");
+      await app.waitForElement("[data-testid=update-prompt]", 20000);
+      assert.match(await app.eval(`document.querySelector("[data-testid=update-prompt]").textContent`), /Remotish 99\.0\.0 är klar att installera/);
+      assert.ok(await app.eval(`!!document.querySelector("[data-testid=update-install-now]")`));
+      assert.deepEqual(JSON.parse(readFileSync(join(app.dir, "update.json"), "utf8")), { auto: true });
+      const file = join(app.dir, "updates", "Remotish_99.0.0_x64-setup.exe");
+      assert.ok(readFileSync(file).equals(payload), "installationsprogrammet är nedladdat");
+      assert.ok(await app.waitFor(`document.querySelector("[data-testid=update-install]")`), "Installera nu i inställningarna");
+
+      // Senare: frågan försvinner.
+      await app.click("[data-testid=update-later]");
+      await app.waitFor(`!document.querySelector("[data-testid=update-prompt]")`);
+
+      // Manuell sökning hittar en nyare version; fel kontrollsumma ger ett fel och ingen fil.
+      release = { tag: "v99.0.1", digest: `sha256:${"0".repeat(64)}` };
+      await app.click("[data-testid=update-auto]");
+      await app.waitFor(`document.querySelector("[data-testid=update-auto]")?.checked === false`);
+      await app.eval(`window.__TAURI_INTERNALS__.invoke("update_check")`);
+      await app.waitFor(`document.querySelector("[data-testid=update-status]")?.textContent.includes("99.0.1")`);
+      await app.click("[data-testid=update-download]");
+      const err = await app.waitFor(`document.querySelector("[data-testid=update-error]")?.textContent`, 20000);
+      assert.match(err, /kontrollsumma/);
+      assert.ok(!existsSync(join(app.dir, "updates", "Remotish_99.0.1_x64-setup.exe")));
+      assert.ok(!existsSync(join(app.dir, "updates", "Remotish_99.0.1_x64-setup.part")));
+
+      // Samma version som appen: ingen uppdatering.
+      release = { tag: `v${(await app.invoke("app_info")).version}`, digest: null };
+      const s = await app.invoke("update_check");
+      assert.equal(s.available, null);
+    });
+  } finally {
+    srv.close();
+  }
 });

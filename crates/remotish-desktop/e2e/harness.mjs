@@ -186,9 +186,13 @@ export class App {
     await this.eval(`(${finder(target)}).dispatchEvent(new MouseEvent("dblclick", {bubbles:true}))`);
   }
 
-  async contextmenu(target) {
+  /**
+   * Högerklick. En anslutning i trädet visar annars först den korta menyn; på trädets rader öppnar testerna
+   * som standard hela menyn (Skift+högerklick). `{ full: false }` ger den korta menyn.
+   */
+  async contextmenu(target, { full = String(target).includes("tree-item") } = {}) {
     await this.waitForElement(target, 5000);
-    await this.eval(`(() => { const el = ${finder(target)}; const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, clientX:r.left+20, clientY:r.top+10})); })()`);
+    await this.eval(`(() => { const el = ${finder(target)}; const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, shiftKey:${full}, clientX:r.left+20, clientY:r.top+10})); })()`);
   }
 
   /** Skriver in ett värde i ett fält (som användaren skulle). */

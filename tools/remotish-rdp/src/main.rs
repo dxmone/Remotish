@@ -56,6 +56,10 @@ fn main() {
 fn finish(out: &mut Output, outcome: Outcome) -> ! {
     let (text, code) = match outcome {
         Outcome::Normal => (String::new(), 0),
+        Outcome::LoggedOff => {
+            let _ = out.logged_off();
+            (String::new(), 0)
+        }
         Outcome::Error(e) => {
             eprintln!("remotish-rdp: {e}");
             (e, 1)

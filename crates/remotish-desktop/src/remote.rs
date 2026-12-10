@@ -998,6 +998,8 @@ impl Controller {
         let mut status = Vec::new();
         let mut respawn = Vec::new();
         let mut resize_reconnect = Vec::new();
+        // Användaren loggade ut ur Windows i sessionen: fliken stängs (frånkopplingar ligger kvar).
+        let mut logged_off = Vec::new();
         let settings = if self.remotes.sessions.is_empty() { RemoteSettings::default() } else { self.remote_settings() };
         // Automatisk inspelning är i Remotish ett eget val (inte miljöns administrativa
         // AutoRecordingSettings) och räknas därför som inspelning: den kräver `RecordVideos`.
@@ -1054,6 +1056,7 @@ impl Controller {
                             resize_reconnect.push((*id, w, h));
                         }
                     }
+                    SessionEvent::LoggedOff => logged_off.push(*id),
                     SessionEvent::Data(_) => {}
                 }
             }
@@ -1113,6 +1116,12 @@ impl Controller {
             if any {
                 changed.push(*id);
             }
+        }
+        for id in logged_off {
+            let title = self.remotes.sessions.get(&id).map(|r| r.title.clone()).unwrap_or_default();
+            self.close_session(id);
+            let _ = self.app.emit("session-closed", id);
+            status.push(format!("{title}: utloggad, fliken stängdes"));
         }
         for (id, size) in respawn {
             self.respawn_remote(id, size);

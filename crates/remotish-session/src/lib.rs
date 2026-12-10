@@ -49,6 +49,9 @@ pub enum SessionEvent {
     RemoteClipboard(String),
     /// Grafisk session: servern kan inte byta storlek under sessionen (bredd, höjd som begärdes).
     ResizeUnsupported(u16, u16),
+    /// Grafisk session: användaren loggade ut ur Windows i sessionen (följs av Closed). Fliken
+    /// stängs då i stället för att ligga kvar som frånkopplad.
+    LoggedOff,
 }
 
 #[derive(Debug, Clone, PartialEq)]

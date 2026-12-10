@@ -6,12 +6,12 @@ import {
   SlidersHorizontal, Scissors, ClipboardPaste, Play, Plus, AppWindow, Copy, ScrollText, Usb, WifiOff, Wifi, Plug, Star, Trash2, ListTree,
   Power, Hash, Globe, UserRound, RotateCw, Unplug, Radar, History, ArrowUp, ArrowDown, ArrowDownAZ, ChevronsDown, ChevronsUp,
   Undo2, ShieldAlert, PowerOff, LogOut, MessageSquare, Monitor, Maximize, PanelTop, Layers, FileSymlink,
-  AppWindowMac, ShieldOff, ListChecks, LockKeyhole, LockKeyholeOpen, Eraser, Users, FolderTree, RefreshCcw, ClipboardCopy, Info, Settings2,
+  AppWindowMac, ShieldOff, ListChecks, Bookmark, LockKeyhole, LockKeyholeOpen, Eraser, Users, FolderTree, RefreshCcw, ClipboardCopy, Info, Settings2,
 } from "@lucide/svelte";
 import type { MenuItem } from "../components/ContextMenu.svelte";
 import { app } from "./state.svelte";
 import { crtTreeItems } from "./crt-menu";
-import { dataApi, dataEvents, type ConnectAs, type AdminOp, type LogEntry, type CheckoutInfo, type ServerSession, type CopyMenuSettings, type ExtAppEntry, type RocketSyncInfo, type RoleView } from "./api-data";
+import { dataApi, dataEvents, type ConnectAs, type AdminOp, type LogEntry, type CheckoutInfo, type ServerSession, type CopyMenuSettings, type ExtAppEntry, type RocketSyncInfo, type RoleView, type MultipleOptions } from "./api-data";
 import type { TreeNode } from "./api";
 
 export type DataDialog =
@@ -546,7 +546,7 @@ class DataState {
         ],
       },
       ...(this.copyMenu.multipleOptions
-        ? [{ label: "Anslut med flera alternativ…", icon: ListChecks, disabled: !read || !n.rights.connectMultipleOptions, testid: "menu-connect-multiple", action: () => this.openMultipleOptions([n]) } satisfies MenuItem]
+        ? [{ label: "Anslut med flera alternativ", icon: ListChecks, disabled: !read || !n.rights.connectMultipleOptions, testid: "menu-connect-multiple", children: () => this.multipleOptionsItems([n]) } satisfies MenuItem]
         : []),
       {
         label: "Anslut med protokoll",
@@ -584,10 +584,10 @@ class DataState {
   }
 
   /** "Copy content from…" (ContextMenuSettings.ShowCopyDetailsFor): kopieringsvalen i en undermeny eller direkt i menyn. */
-  copyItems(n: TreeNode): MenuItem[] {
+  copyItems(n: TreeNode, forceSubmenu = false): MenuItem[] {
     const read = n.rights.read;
     const m = this.copyMenu;
-    const sub = m.submenu;
+    const sub = m.submenu || forceSubmenu;
     const list: MenuItem[] = [];
     if (m.password) list.push({ label: sub ? "Lösenord" : "Kopiera lösenord", icon: Copy, disabled: !read || !n.rights.copyPassword, testid: "menu-copy-connection-password", action: () => this.copyConnectionPassword(n.id) });
     if (m.username) list.push({ label: sub ? "Användarnamn" : "Kopiera användarnamn", icon: Copy, disabled: !read, testid: "menu-copy-username", action: () => this.copyField(n.id, "username") });
@@ -752,7 +752,50 @@ class DataState {
     if (r) app.toast(r.join("\n"), "success");
   }
 
-  /** "Connect with multiple options…" för noderna. */
+  /**
+   * "Anslut med flera alternativ" som undermeny med färdiga val, utan dialogruta: sparade profiler,
+   * var/hur (flik, konsol, IP-adress, eget fönster, helskärm) och "Som <inloggningsuppgift>" med
+   * samma val, t.ex. Som Anna → Till konsolen. "Anpassa…" öppnar dialogen för övriga kombinationer
+   * (protokoll, spara som profil).
+   */
+  async multipleOptionsItems(nodes: TreeNode[]): Promise<MenuItem[]> {
+    const ids = nodes.map((n) => n.id);
+    const run = async (o: Partial<MultipleOptions>) => {
+      const options: MultipleOptions = { protocol: null, connectAs: null, place: null, console: false, viaIp: false, ...o };
+      const reqs = await app.run(() => dataApi.connectMultipleOptions(ids, options));
+      if (reqs?.length) app.queuePasswords(reqs);
+    };
+    const [o, profiles] = await Promise.all([app.run(() => dataApi.connectAsOptions(ids[0])), app.run(() => dataApi.multiOptionsProfiles())]);
+    const ways = (ca: ConnectAs | null, tid: string): MenuItem[] => [
+      { label: "I flik", icon: PanelTop, testid: `${tid}-tab`, action: () => run({ connectAs: ca, place: 2 }) },
+      { label: "Till konsolen", icon: Monitor, testid: `${tid}-console`, action: () => run({ connectAs: ca, console: true }) },
+      { label: "Via IP-adress", icon: Globe, testid: `${tid}-ip`, action: () => run({ connectAs: ca, viaIp: true }) },
+      { label: "Konsol via IP-adress", icon: Monitor, testid: `${tid}-console-ip`, action: () => run({ connectAs: ca, console: true, viaIp: true }) },
+      { label: "I eget fönster", icon: AppWindowMac, testid: `${tid}-window`, action: () => run({ connectAs: ca, place: 1 }) },
+      { label: "I helskärm", icon: Maximize, testid: `${tid}-fullscreen`, action: () => run({ connectAs: ca, place: 0 }) },
+    ];
+    const items: MenuItem[] = [];
+    for (const p of profiles ?? []) items.push({ label: p.name, icon: Bookmark, testid: "multi-profile-item", action: () => run(p.options) });
+    if (items.length) items.push("separator");
+    items.push(...ways(null, "multi"));
+    const creds = o?.credentials ?? [];
+    if (creds.length) {
+      const credItems: MenuItem[] = creds.map((c) => ({
+        label: `Som ${c.folder ? `${c.folder} / ${c.name}` : c.name}`,
+        icon: KeyRound,
+        testid: "multi-as",
+        children: ways({ kind: "credential", id: c.id }, "multi-as"),
+      }));
+      credItems.push({ label: "Utan inloggningsuppgift", icon: UserRound, testid: "multi-as-none", children: ways({ kind: "none" }, "multi-as-none") });
+      // Få uppgifter visas direkt; många samlas under "Som" så att menyn inte blir för lång.
+      if (creds.length <= 8) items.push("separator", ...credItems);
+      else items.push("separator", { label: "Som", icon: UserRound, testid: "multi-as-list", children: credItems });
+    }
+    items.push("separator", { label: "Anpassa…", icon: SlidersHorizontal, testid: "multi-custom", action: () => this.openMultipleOptions(nodes) });
+    return items;
+  }
+
+  /** Dialogen för "Anslut med flera alternativ" (protokoll, kombinationer och spara som profil). */
   openMultipleOptions(nodes: TreeNode[]) {
     this.treeDialog = { kind: "multi-options", title: "Anslut med flera alternativ", ids: nodes.map((n) => n.id), names: nodes.map((n) => n.text).join("; ") };
   }
@@ -810,10 +853,10 @@ class DataState {
   }
 
   /** Undermenyn "Anslut som": Ingen, Anpassad…, Senast använda och inloggningsuppgifterna (BuildConnectAsMenu). */
-  async connectAsItems(id: string, run: (ca: ConnectAs) => void): Promise<MenuItem[]> {
+  async connectAsItems(id: string, run: (ca: ConnectAs) => void, title = "Anslut som"): Promise<MenuItem[]> {
     const o = await app.run(() => dataApi.connectAsOptions(id));
     if (!o) return [];
-    const custom = () => (this.treeDialog = { kind: "login", title: "Anslut som", submit: (username, password) => run({ kind: "custom", username, password }) });
+    const custom = () => (this.treeDialog = { kind: "login", title, submit: (username, password) => run({ kind: "custom", username, password }) });
     const items: MenuItem[] = [
       { label: "Ingen", testid: "connect-as-none", action: () => run({ kind: "none" }) },
       { label: "Anpassad…", testid: "connect-as-custom", action: custom },
@@ -935,8 +978,20 @@ class DataState {
     ];
     if (folders.length === nodes.length) items.push({ label: "Redigera underobjekt…", icon: ListTree, disabled: !(app.rights?.multiEdit ?? true), action: () => this.open({ kind: "multi-children", ids }) });
     if (connectable.length) items.push({ label: "Anslut alla", icon: Plug, action: () => this.connectAll(connectable.map((n) => n.id)) });
+    // Anslut som: inloggningen (t.ex. användarnamn och lösenord som anges en gång) används för alla markerade.
+    if (connectable.length) {
+      const first = (conns[0] ?? connectable[0]).id;
+      const all = connectable.map((n) => n.id);
+      items.push({
+        label: "Anslut alla som",
+        icon: UserRound,
+        disabled: !connectable.every((n) => n.rights.read && n.rights.connectAs),
+        testid: "menu-connect-all-as",
+        children: () => this.connectAsItems(first, (ca) => this.connectManyAs(all, ca), `Anslut som – ${connectable.length} markerade`),
+      });
+    }
     if (connectable.length && this.copyMenu.multipleOptions)
-      items.push({ label: "Anslut med flera alternativ…", icon: ListChecks, disabled: !connectable.every((n) => n.rights.connectMultipleOptions), testid: "menu-connect-multiple", action: () => this.openMultipleOptions(connectable) });
+      items.push({ label: "Anslut med flera alternativ", icon: ListChecks, disabled: !connectable.every((n) => n.rights.connectMultipleOptions), testid: "menu-connect-multiple", children: () => this.multipleOptionsItems(connectable) });
     if (connectable.length) items.push({ label: "Wake-on-LAN", icon: Power, action: () => this.wakeOnLan(connectable.map((n) => n.id)) });
     if (connectable.length) items.push({ label: "Ping", icon: Radar, testid: "menu-ping", action: () => this.pingItems(connectable.map((n) => n.id)) });
     if (connectable.length) items.push({ label: "Koppla från alla", icon: Unplug, action: () => this.disconnect(connectable.map((n) => n.id)) });
@@ -946,6 +1001,12 @@ class DataState {
     items.push({ label: "Klipp ut", icon: Scissors, shortcut: "Ctrl+X", disabled: !nodes.every((n) => this.canCut(n)), action: () => this.cutMany(nodes) });
     items.push({ label: `Ta bort ${nodes.length} objekt`, icon: Trash2, danger: true, shortcut: "Del", disabled: !nodes.every((n) => n.parentId !== NIL && n.rights.delete), action: () => confirmDelete(nodes) });
     return items;
+  }
+
+  /** "Anslut alla som": samma inloggning för alla markerade; återstående lösenordsfrågor i tur och ordning. */
+  async connectManyAs(ids: string[], ca: ConnectAs) {
+    const reqs = await app.run(() => dataApi.connectManyAs(ids, ca));
+    if (reqs?.length) app.queuePasswords(reqs);
   }
 
   /** "Anslut alla": markerade anslutningar och allt i markerade mappar; lösenordsfrågorna visas i tur och ordning. */

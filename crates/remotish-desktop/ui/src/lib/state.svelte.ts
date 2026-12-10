@@ -93,6 +93,25 @@ class AppState {
     this.pwRequest = r ?? this.pwQueue.shift() ?? null;
   }
 
+  /** Antal lösenordsfrågor som väntar efter den som visas. */
+  get passwordsQueued(): number {
+    return this.pwQueue.length;
+  }
+
+  /** Avbryt i lösenordsfrågan avbryter hela flödet: den visade frågan och alla som väntar i kön. */
+  cancelPasswords() {
+    const all = [this.pwRequest, ...this.pwQueue.splice(0)].filter((r): r is PasswordRequest => !!r);
+    this.pwRequest = null;
+    for (const r of all) void api.cancelPassword(r.requestId);
+  }
+
+  /** Tar ut alla väntande lösenordsfrågor (för "Använd för alla"); den som visas stängs. */
+  takeQueuedPasswords(): PasswordRequest[] {
+    const rest = this.pwQueue.splice(0);
+    this.pwRequest = null;
+    return rest;
+  }
+
   /** Visar flera lösenordsfrågor efter varandra. */
   queuePasswords(reqs: PasswordRequest[]) {
     this.pwQueue.push(...reqs);

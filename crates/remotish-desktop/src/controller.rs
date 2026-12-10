@@ -830,7 +830,7 @@ impl Controller {
                     self.crt_on_closed(sid);
                 }
                 // Bara grafiska sessioner (se remote.rs).
-                SessionEvent::RemoteClipboard(_) | SessionEvent::ResizeUnsupported(..) => {}
+                SessionEvent::RemoteClipboard(_) | SessionEvent::ResizeUnsupported(..) | SessionEvent::LoggedOff => {}
             }
         }
     }

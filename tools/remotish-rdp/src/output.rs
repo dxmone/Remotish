@@ -69,6 +69,11 @@ impl Output {
         self.w.flush()
     }
 
+    pub fn logged_off(&mut self) -> io::Result<()> {
+        protocol::write_frame(&mut self.w, protocol::OUT_LOGGED_OFF, &[])?;
+        self.w.flush()
+    }
+
     pub fn closed(&mut self, error: &str) -> io::Result<()> {
         protocol::write_frame(&mut self.w, OUT_CLOSED, error.as_bytes())?;
         self.w.flush()

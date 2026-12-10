@@ -752,6 +752,30 @@ pub fn connect_as(state: State<Shared>, id: Uuid, connect_as: ConnectAs) -> R<Op
     c.connect_item_opts(id, None, &ConnectOptions { connect_as: Some(connect_as), ..Default::default() })
 }
 
+/// "Anslut som" för flera markerade (anslutningar och mappar): samma inloggning – t.ex. användarnamn
+/// och lösenord som angavs en gång – används för alla. Lösenordsfrågor returneras för dem som ändå
+/// behöver en.
+#[tauri::command]
+pub fn connect_many_as(state: State<Shared>, ids: Vec<Uuid>, connect_as: ConnectAs) -> R<Vec<PasswordRequest>> {
+    let mut c = state.lock();
+    let targets = c.connect_targets(&ids);
+    if targets.is_empty() {
+        return Err("Det finns inga anslutningar i markeringen.".into());
+    }
+    for t in &targets {
+        let (conn, _) = c.readable_connection(*t, "ansluta till")?;
+        c.require_item_ident(conn, security::CONNECT_AS, "ansluta som annan användare till")?;
+    }
+    let opts = ConnectOptions { connect_as: Some(connect_as), ..Default::default() };
+    let mut reqs = Vec::new();
+    for t in targets {
+        if let Some(r) = c.connect_item_opts(t, None, &opts)? {
+            reqs.push(r);
+        }
+    }
+    Ok(reqs)
+}
+
 /// "Anslut med alternativ": IP-adress, port, konsol och visning (`ConnectWithOptions`).
 /// `place`: 0 helskärm, 1 eget fönster ("Connect in Separate Window"), 2 flik; `without_plugin`:
 /// "Anslut utan PAM" (`ConnectionOptions.WithoutPlugin`).

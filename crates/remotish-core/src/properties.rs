@@ -818,6 +818,19 @@ impl Snapshot {
         s.usage.retain(|u| u.user_id.is_nil() || u.user_id == user);
         s
     }
+
+    /// Tar bort det användaren inte ska se alls: andra användares privata objekt med deras block,
+    /// användning och roller, och andras personliga rader (som `BaseItemGetAll(@UserId)`). Delade
+    /// objekt och användarens egna privata objekt finns kvar.
+    pub fn retain_for_user(&mut self, user: Uuid) {
+        let mine = |owner: Uuid| owner.is_nil() || (!user.is_nil() && owner == user);
+        self.items.retain(|i| mine(i.user_id));
+        let ids: std::collections::HashSet<Uuid> = self.items.iter().map(|i| i.id).collect();
+        self.properties.retain(|p| ids.contains(&p.item_id) && mine(p.user_id));
+        self.usage.retain(|u| ids.contains(&u.item_id) && mine(u.user_id));
+        self.roles.retain(|r| ids.contains(&r.item_id));
+        self.summaries.retain(|id, _| ids.contains(id));
+    }
 }
 
 /// `ExternalId` för inloggningsuppgiften som bär en anslutnings direkt angivna användare i Rocket.
@@ -1376,5 +1389,30 @@ mod tests {
         assert!(copy.properties.iter().all(|p| p.user_id != other));
         assert!(copy.properties.iter().any(|p| p.user_id == me));
         assert!(copy.usage.is_empty());
+    }
+
+    #[test]
+    fn other_users_private_items_are_dropped() {
+        let mut s = Snapshot::with_rocket_roots();
+        let (me, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let shared = s.add_credential(ids::ROOT_CREDENTIALS, "delad", &CredentialSettings { username: "d".into(), ..Default::default() }).unwrap();
+        let mut private = |owner: Uuid, name: &str| {
+            let id = s.add_credential(ids::ROOT_CREDENTIALS, name, &CredentialSettings { username: name.into(), ..Default::default() }).unwrap();
+            let pos = s.items.iter().position(|i| i.id == id).unwrap();
+            s.items[pos].user_id = owner;
+            s.items[pos].private = true;
+            id
+        };
+        let mine = private(me, "min");
+        let theirs = private(other, "annans");
+        s.set_usage(shared, crate::settings::REMOTISH_CREDENTIAL_BLOCK, other, Some(PropertyUsage::Personal)).unwrap();
+        s.retain_for_user(me);
+        assert!(s.item(shared).is_some() && s.item(mine).is_some());
+        assert!(s.items.iter().all(|i| i.id != theirs), "andras privata objekt syns inte");
+        assert!(s.properties.iter().all(|p| p.item_id != theirs), "inte heller deras block");
+        assert!(s.usage.iter().all(|u| u.user_id != other));
+        // Okänd användare (inte registrerad): bara delade objekt.
+        s.retain_for_user(Uuid::nil());
+        assert!(s.item(mine).is_none() && s.item(shared).is_some());
     }
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
   // Sidopanel: miljö, sök och anslutningsträd med snabbmeny.
-  import { Search, Plus, Plug, FolderOpen, FolderPlus, Pencil, Trash2, Star, Database, HardDrive, FileLock2, ChevronsUpDown, WifiOff, RefreshCw } from "@lucide/svelte";
+  import { Search, Plus, Plug, FolderOpen, FolderPlus, Pencil, Trash2, Star, Database, HardDrive, FileLock2, ChevronsUpDown, WifiOff, RefreshCw, X, Pin, PinOff, UserRound, Unplug, Radar, SlidersHorizontal, Ellipsis } from "@lucide/svelte";
   import TreeItem from "./TreeItem.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import TextPrompt from "./TextPrompt.svelte";
@@ -9,6 +9,9 @@
   import { api, type TreeNode } from "../lib/api";
   import { data } from "../lib/data.svelte";
   import { dataApi } from "../lib/api-data";
+
+  /** Fäst panel (alltid synlig) eller dölj automatiskt (visas när pekaren vilar på ikonen). */
+  let { pinned = true, ontogglepin }: { pinned?: boolean; ontogglepin?: () => void } = $props();
 
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
   let prompt = $state<{ title: string; label: string; value: string; confirm: string; submit: (v: string) => void } | null>(null);
@@ -106,27 +109,51 @@
     }
     const connectable = n.kind === "connection" || n.kind === "favorite";
     const isRoot = n.parentId === "00000000-0000-0000-0000-000000000000";
-    menu = {
-      x: e.clientX,
-      y: e.clientY,
-      items: [
-        ...(connectable ? [{ label: "Anslut", icon: Plug, shortcut: "Enter", disabled: !n.rights.read, action: () => app.connect(n.id) } satisfies MenuItem] : []),
-        ...(connectable && (n.protocol === "Ssh" || n.protocol === "OpenSsh" || n.protocol === "Sftp") ? [{ label: "Öppna SFTP", icon: FolderOpen, action: () => openSftp(n.id) } satisfies MenuItem] : []),
-        ...(connectable ? data.connectionMenuItems(n, askPort) : []),
-        ...(connectable ? ["separator" as const] : []),
-        ...data.folderMenuItems(n),
-        ...data.treeMenuItems(n),
-        { label: "Ny mapp", icon: FolderPlus, disabled: !canCreateIn(targetFolder(n)), action: () => newFolder(n) },
-        ...(n.kind === "connection" ? [{ label: "Lägg till i favoriter", icon: Star, action: () => app.run(() => api.addFavorite(n.id)) } satisfies MenuItem] : []),
-        // "Lägg till länkat objekt": en mapp blir en länkad mapp under Favoriter (FolderLink).
-        ...(["folder-connections", "folder-credentials", "folder-applications"].includes(n.kind) && !isRoot
-          ? [{ label: "Lägg till som länkad mapp i favoriter", icon: Star, testid: "menu-linked-add", action: () => app.run(() => api.addFavorite(n.id)) } satisfies MenuItem]
-          : []),
-        "separator",
-        { label: "Byt namn", icon: Pencil, shortcut: "F2", disabled: isRoot || !n.rights.edit, action: () => rename(n) },
-        { label: "Ta bort", icon: Trash2, danger: true, shortcut: "Del", disabled: isRoot || !n.rights.delete, action: () => (confirmDelete = [n]) },
-      ],
-    };
+    const full: MenuItem[] = [
+      ...(connectable ? [{ label: "Anslut", icon: Plug, shortcut: "Enter", disabled: !n.rights.read, action: () => app.connect(n.id) } satisfies MenuItem] : []),
+      ...(connectable && (n.protocol === "Ssh" || n.protocol === "OpenSsh" || n.protocol === "Sftp") ? [{ label: "Öppna SFTP", icon: FolderOpen, action: () => openSftp(n.id) } satisfies MenuItem] : []),
+      ...(connectable ? data.connectionMenuItems(n, askPort) : []),
+      ...(connectable ? ["separator" as const] : []),
+      ...data.folderMenuItems(n),
+      ...data.treeMenuItems(n),
+      { label: "Ny mapp", icon: FolderPlus, disabled: !canCreateIn(targetFolder(n)), action: () => newFolder(n) },
+      ...(n.kind === "connection" ? [{ label: "Lägg till i favoriter", icon: Star, action: () => app.run(() => api.addFavorite(n.id)) } satisfies MenuItem] : []),
+      // "Lägg till länkat objekt": en mapp blir en länkad mapp under Favoriter (FolderLink).
+      ...(["folder-connections", "folder-credentials", "folder-applications"].includes(n.kind) && !isRoot
+        ? [{ label: "Lägg till som länkad mapp i favoriter", icon: Star, testid: "menu-linked-add", action: () => app.run(() => api.addFavorite(n.id)) } satisfies MenuItem]
+        : []),
+      "separator",
+      { label: "Byt namn", icon: Pencil, shortcut: "F2", disabled: isRoot || !n.rights.edit, action: () => rename(n) },
+      { label: "Ta bort", icon: Trash2, danger: true, shortcut: "Del", disabled: isRoot || !n.rights.delete, action: () => (confirmDelete = [n]) },
+    ];
+    const at = { x: e.clientX, y: e.clientY };
+    // En anslutning får först en kort meny med de vanligaste valen (som i Utforskaren); resten ligger under
+    // "Visa fler alternativ". Skift+högerklick visar hela menyn direkt.
+    menu = { ...at, items: connectable && !e.shiftKey ? compactConnectionMenu(n, () => (menu = { ...at, items: full })) : full };
+  }
+
+  /** De vanligaste valen för en sparad anslutning. */
+  function compactConnectionMenu(n: TreeNode, more: () => void): MenuItem[] {
+    const read = n.rights.read;
+    const ssh = n.protocol === "Ssh" || n.protocol === "OpenSsh" || n.protocol === "Sftp";
+    const open = data.openSessions(n).length > 0;
+    const editable = n.kind === "connection" && n.rights.edit;
+    return [
+      { label: "Anslut", icon: Plug, shortcut: "Enter", disabled: !read, testid: "menu-connect", action: () => app.connect(n.id) },
+      ...(ssh ? [{ label: "Öppna SFTP", icon: FolderOpen, action: () => openSftp(n.id) } satisfies MenuItem] : []),
+      { label: "Anslut som", icon: UserRound, disabled: !read || !n.rights.connectAs, testid: "menu-connect-as", children: () => data.connectAsItems(n.id, (ca) => data.connectAs(n.id, ca)) },
+      ...(open ? [{ label: "Koppla från", icon: Unplug, testid: "menu-disconnect", action: () => data.disconnect([n.id]) } satisfies MenuItem] : []),
+      "separator",
+      { label: editable ? "Redigera…" : "Egenskaper", icon: SlidersHorizontal, shortcut: "Alt+Enter", action: () => data.editNode(n) },
+      ...data.copyItems(n, true),
+      { label: "Ping", icon: Radar, disabled: !read, testid: "menu-ping", action: () => data.pingItems([n.id]) },
+      ...(n.kind === "connection" ? [{ label: "Lägg till i favoriter", icon: Star, action: () => app.run(() => api.addFavorite(n.id)) } satisfies MenuItem] : []),
+      "separator",
+      { label: "Byt namn", icon: Pencil, shortcut: "F2", disabled: !n.rights.edit, action: () => rename(n) },
+      { label: "Ta bort", icon: Trash2, danger: true, shortcut: "Del", disabled: !n.rights.delete, action: () => (confirmDelete = [n]) },
+      "separator",
+      { label: "Visa fler alternativ", icon: Ellipsis, shortcut: "Skift+högerklick", testid: "menu-more", action: more },
+    ];
   }
 
   function keydown(e: KeyboardEvent) {
@@ -171,17 +198,25 @@
   <div class="tools">
     <label class="search">
       <Search size={14} />
-      <input bind:this={search} placeholder="Sök anslutningar" bind:value={app.filter} data-testid="tree-search" />
+      <!-- Dubbelklick markerar hela söktexten (inte bara ett ord). -->
+      <input bind:this={search} placeholder="Sök anslutningar" bind:value={app.filter} data-testid="tree-search" ondblclick={() => search.select()} />
+      {#if app.filter}
+        <button class="clear" title="Rensa sökningen" aria-label="Rensa sökningen" data-testid="tree-search-clear" onclick={() => ((app.filter = ""), search.focus())}><X size={13} /></button>
+      {/if}
     </label>
     <button class="btn ghost icon" title="Ny anslutning" aria-label="Ny anslutning" data-testid="new-connection" disabled={!canCreateIn(data.folderFor("connection", app.selected ? app.find(app.selected) : null))} onclick={() => data.newItem("connection", app.selected ? app.find(app.selected) : null)}><Plug size={15} /></button>
     <button class="btn ghost icon" title="Ny mapp" aria-label="Ny mapp" data-testid="new-folder" disabled={!canCreateIn(targetFolder(app.selected ? app.find(app.selected) : null))} onclick={() => newFolder(app.selected ? app.find(app.selected) : null)}><Plus size={16} /></button>
+    {#if ontogglepin}
+      <button class="btn ghost icon" class:on={!pinned} title={pinned ? "Dölj panelen automatiskt" : "Fäst panelen"} aria-label={pinned ? "Dölj panelen automatiskt" : "Fäst panelen"} aria-pressed={!pinned} data-testid="sidebar-pin" onclick={ontogglepin}>{#if pinned}<PinOff size={15} />{:else}<Pin size={15} />{/if}</button>
+    {/if}
   </div>
 
+  <!-- Markeringsrutan ligger ovanpå trädets nederkant, så att trädet inte flyttas när den visas. -->
   {#if app.selection.length > 1}
     <div class="multi" data-testid="multi-count">{app.selection.length} objekt markerade <button class="btn ghost sm" onclick={() => (app.selected = null)}>Avmarkera</button></div>
   {/if}
 
-  <div class="tree" role="tree" aria-label="Anslutningar" aria-multiselectable="true">
+  <div class="tree" class:has-multi={app.selection.length > 1} role="tree" aria-label="Anslutningar" aria-multiselectable="true">
     {#each app.tree as node (node.id)}
       <TreeItem {node} filter={app.filter} oncontext={contextFor} />
     {/each}
@@ -189,7 +224,9 @@
 </aside>
 
 {#if menu}
-  <ContextMenu {...menu} onclose={() => (menu = null)} />
+  {#key menu}
+    <ContextMenu {...menu} onclose={() => (menu = null)} />
+  {/key}
 {/if}
 
 {#if prompt}
@@ -223,6 +260,7 @@
 
 <style>
   .sidebar {
+    position: relative;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -313,14 +351,41 @@
     min-width: 0;
   }
   .multi {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 8px;
+    z-index: 2;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin: 0 10px 4px;
     padding: 2px 4px 2px 10px;
     border-radius: var(--radius-sm);
-    background: var(--accent-soft);
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--accent) 14%, var(--bg-elevated));
+    box-shadow: 0 4px 14px rgb(0 0 0 / 0.25);
     font-size: var(--text-xs);
+  }
+  .tree.has-multi {
+    padding-bottom: 44px;
+  }
+  .clear {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin-right: -4px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--text-faint);
+    cursor: pointer;
+  }
+  .clear:hover {
+    background: var(--border);
+    color: var(--text);
   }
   .tree {
     flex: 1;

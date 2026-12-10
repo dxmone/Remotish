@@ -29,6 +29,8 @@ mod term_commands;
 mod term_extras;
 mod tftp;
 mod tree_actions;
+mod updater;
+mod vault;
 mod windows;
 mod checkout;
 mod sessions;
@@ -70,6 +72,7 @@ fn main() {
             })?;
             app.manage(Shared(shared));
             script_more::apply_saved_caption(app.handle());
+            updater::start(app.handle().clone());
             if background_window() {
                 show_in_background(app);
             }
@@ -79,6 +82,12 @@ fn main() {
         .on_window_event(windows::on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            updater::update_state,
+            updater::update_set_auto,
+            updater::update_check,
+            updater::update_download,
+            updater::update_postpone,
+            updater::update_install,
             rights::rights_global,
             commands::tree_get,
             commands::item_create_folder,
@@ -131,6 +140,7 @@ fn main() {
             tree_actions::connect_with_options,
             tree_actions::connect_as_options,
             tree_actions::connect_as,
+            tree_actions::connect_many_as,
             tree_actions::connect_with_protocol,
             tree_actions::connect_default_browser,
             tree_actions::open_external,

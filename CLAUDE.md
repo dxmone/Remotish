@@ -1,6 +1,6 @@
 # Remotish
 
-Webbplats: ishstack.stcloud.se · Källkod: https://github.com/dxmone/Remoteish (privat nu, blir publik) ·
+Webbplats: ishstack.stcloud.se · Källkod: https://github.com/dxmone/Remotish (publik) ·
 Upphovsman: Thomas Strömberg with AI Antigravity, Claude and Codex. Programmet är AI-genererat och det ska framgå tydligt (Om-rutan, README).
 
 ## Inga produktnamn utanför import

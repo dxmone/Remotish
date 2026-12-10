@@ -211,9 +211,10 @@ pub async fn open_sql(state: &State<'_, Shared>, form: SqlForm) -> R<usize> {
     let job = {
         let mut c = state.lock();
         c.set_status(format!("Ansluter till {}…", target.server));
+        let form = form.clone();
         c.runtime.spawn(async move {
             let mut store = RocketSqlStore::connect(&target).await.map_err(|e| e.to_string())?;
-            let snapshot = store.load().await.map_err(|e| e.to_string())?;
+            let snapshot = crate::vault::load_sql(&mut store, &form).await?;
             Ok::<_, String>((store, snapshot))
         })
     };

@@ -439,7 +439,8 @@ test("Eget fönster (utanför skärmen, utan fokus), utan PAM, flera alternativ 
       await app.click(row(id));
       await app.eval(`document.querySelector(${JSON.stringify(row(other))}).dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
       await app.contextmenu(row(other));
-      await app.click("[data-testid=menu-connect-multiple]");
+      await openSub(app, "menu-connect-multiple");
+      await app.click("[data-testid=multi-custom]");
       await app.waitForElement("[data-testid=multi-names]");
       assert.match(await app.eval(`document.querySelector("[data-testid=multi-names]").textContent`), /fönster-raw.*andra-raw|andra-raw.*fönster-raw/);
       await app.waitFor(`document.querySelectorAll("[data-testid=multi-protocol-value] option").length > 3`, 5000, "protokollen");
@@ -451,10 +452,23 @@ test("Eget fönster (utanför skärmen, utan fokus), utan PAM, flera alternativ 
       const profiles = await app.invoke("multi_options_profiles");
       assert.deepEqual(profiles[0], { name: "Telnet i flik", options: { protocol: "Telnet", connectAs: null, place: 2, console: false, viaIp: false } });
       await app.waitFor(`window.__TAURI_INTERNALS__.invoke("sessions_list").then(l => l.filter(s => s.protocol === "Telnet").length === 2)`, 10000, "båda anslutna med Telnet");
+      // Färdiga val i undermenyn, utan dialogruta: sparad profil och "Som <uppgift> → I flik" för båda.
+      await app.click(row(id));
+      await app.eval(`document.querySelector(${JSON.stringify(row(other))}).dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+      await app.contextmenu(row(other));
+      await openSub(app, "menu-connect-multiple");
+      await app.waitFor(`[...document.querySelectorAll("[data-testid=multi-profile-item]")].some(e => e.textContent.includes("Telnet i flik"))`, 5000, "profilen i undermenyn");
+      for (const tid of ["multi-tab", "multi-console", "multi-ip", "multi-window", "multi-fullscreen", "multi-custom"]) await app.waitForElement(`[data-testid=${tid}]`);
+      await openSub(app, "multi-as");
+      await app.click("[data-testid=multi-as-tab]");
+      assert.equal(await app.eval(`!!document.querySelector("[role=dialog]")`), false, "ingen dialogruta");
+      await accepted(6);
+      await app.waitFor(`window.__TAURI_INTERNALS__.invoke("connect_as_options", { id: ${JSON.stringify(other)} }).then(o => o.lastUsed[0]?.connectAs?.kind === "credential")`, 5000, "ansluten som inloggningsuppgiften");
       // Profilen läses in i dialogen och kan tas bort.
       await app.click(row(id));
       await app.contextmenu(row(id));
-      await app.click("[data-testid=menu-connect-multiple]");
+      await openSub(app, "menu-connect-multiple");
+      await app.click("[data-testid=multi-custom]");
       await app.waitForElement("[data-testid=multi-profile]");
       await app.fill("[data-testid=multi-profile]", "0");
       await app.waitFor(`document.querySelector("[data-testid=multi-protocol]").checked && document.querySelector("[data-testid=multi-place]").checked`, 5000, "profilens värden");
@@ -484,7 +498,7 @@ test("Eget fönster (utanför skärmen, utan fokus), utan PAM, flera alternativ 
       assert.equal(await app.eval(`document.querySelector("[data-testid=tree-dialog-ok]").disabled`), true, "inget valt");
       await app.click(`[data-testid=browse-item][data-id="${cred}"]`);
       await app.click("[data-testid=tree-dialog-ok]");
-      await accepted(5);
+      await accepted(7);
       const last = await app.invoke("connect_as_options", { id: other });
       assert.deepEqual(last.lastUsed[0].connectAs, { kind: "credential", id: cred }, "senast använda");
 
@@ -1083,5 +1097,191 @@ test("Anslutningslistan scrollar när anslutningarna inte ryms i fönstret", asy
     } finally {
       await app.cdp.send("Emulation.clearDeviceMetricsOverride");
     }
+  });
+});
+
+test("Avbryt i lösenordsfrågan när flera anslutningar startas avbryter alla, inte bara den första", async (t) => {
+  await withApp(t, async (app) => {
+    const { conns } = await roots(app);
+    const ids = [];
+    for (const name of ["lösen-a", "lösen-b", "lösen-c"]) ids.push(await saveConnection(app, conns, name, { protocol: "Ssh", host: "127.0.0.1", port: 1 }));
+    await waitTree(app, "lösen-c");
+    await app.click(row(ids[0]));
+    for (const id of ids.slice(1)) await app.eval(`document.querySelector(${JSON.stringify(row(id))}).dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+    await app.contextmenu(row(ids[2]));
+    await app.click("text=Anslut alla");
+    await app.waitForElement("[data-testid=password-input]", 15000);
+    assert.match(await app.eval(`document.querySelector("[data-testid=password-queued]")?.textContent ?? ""`), /2 anslutningar till väntar/);
+    assert.equal(await app.eval(`document.querySelector("[data-testid=password-cancel]").textContent.trim()`), "Avbryt alla");
+    await app.click("[data-testid=password-cancel]");
+    await sleep(1000);
+    assert.equal(await app.eval(`!!document.querySelector("[data-testid=password-input]")`), false, "inga fler lösenordsfrågor efter Avbryt");
+    const open = (await app.invoke("sessions_list")).filter((s) => ids.includes(s.connection));
+    assert.equal(open.length, 0, `inga sessioner startades: ${JSON.stringify(open)}`);
+  });
+});
+
+/** Markerar raderna (första med klick, resten med Ctrl+klick). */
+async function selectRows(app, ids) {
+  await app.click(row(ids[0]));
+  for (const id of ids.slice(1)) await app.eval(`document.querySelector(${JSON.stringify(row(id))}).dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }))`);
+}
+
+test("Flera markerade: användare och lösenord anges en gång och används för alla (Anslut alla som, och lösenordsfrågan)", async (t) => {
+  const tcp = await tcpServer();
+  try {
+    await withApp(t, async (app) => {
+      const { conns } = await roots(app);
+      const ids = [];
+      for (const name of ["en-gång-a", "en-gång-b", "en-gång-c"]) ids.push(await saveConnection(app, conns, name, { protocol: "Ssh", host: "127.0.0.1", port: tcp.port }));
+      await waitTree(app, "en-gång-c");
+      const reached = async (n, what) => {
+        const deadline = Date.now() + 15000;
+        while (tcp.accepted.length < n && Date.now() < deadline) await sleep(100);
+        assert.equal(tcp.accepted.length, n, what);
+      };
+      const noPrompt = async () => {
+        await sleep(800);
+        assert.equal(await app.eval(`!!document.querySelector("[data-testid=password-input], [data-testid=login-password]")`), false, "inga fler inloggningsfrågor");
+      };
+
+      // 1. Anslut alla som → Anpassad…: en inloggningsruta för alla tre, ingen lösenordsfråga per server.
+      await selectRows(app, ids);
+      await app.contextmenu(row(ids[2]));
+      await openSub(app, "menu-connect-all-as");
+      await app.click("[data-testid=connect-as-custom]");
+      await app.waitForElement("[data-testid=login-password]");
+      assert.match(await app.eval(`document.querySelector("[role=dialog]").textContent`), /3 markerade/);
+      await app.fill("[data-testid=login-username]", "kalle");
+      await app.fill("[data-testid=login-password]", "Hemligt-1");
+      await app.click("[data-testid=tree-dialog-ok]");
+      await reached(3, "alla tre ansluter med samma inloggning");
+      await noPrompt();
+      for (const id of ids) {
+        const last = await app.invoke("connect_as_options", { id });
+        assert.deepEqual(last.lastUsed[0]?.connectAs, { kind: "custom", username: "kalle" }, `senast använda för ${id}`);
+      }
+      for (const s of await app.invoke("sessions_list")) await app.invoke("session_close", { id: s.id });
+
+      // 2. Anslut alla utan sparat lösenord: lösenordet anges en gång ("Använd för alla" är förvalt).
+      await selectRows(app, ids);
+      await app.contextmenu(row(ids[2]));
+      await app.click("text=Anslut alla");
+      await app.waitForElement("[data-testid=password-input]", 15000);
+      assert.equal(await app.eval(`document.querySelector("[data-testid=password-for-all]").checked`), true, "Använd för alla är förvalt");
+      assert.equal(await app.eval(`document.querySelector("[data-testid=password-ok]").textContent.trim()`), "Anslut alla");
+      await app.fill("[data-testid=password-user]", "kalle");
+      await app.fill("[data-testid=password-input]", "Hemligt-2");
+      await app.click("[data-testid=password-ok]");
+      await reached(6, "alla tre ansluter efter en lösenordsfråga");
+      await noPrompt();
+    });
+  } finally {
+    tcp.close();
+  }
+});
+
+test("Högerklick på en anslutning visar en kort meny; Visa fler alternativ och Skift+högerklick visar hela menyn", async (t) => {
+  await withApp(t, async (app) => {
+    const { conns } = await roots(app);
+    const id = await saveConnection(app, conns, "kort-meny", { protocol: "Ssh", host: "127.0.0.1", port: 1 });
+    await waitTree(app, "kort-meny");
+    const labels = `[...document.querySelectorAll("[role=menu] [role=menuitem]")].map(e => e.querySelector(".lbl").textContent.trim())`;
+
+    await app.contextmenu(row(id), { full: false });
+    await app.waitForElement("[data-testid=menu-more]");
+    const short = await app.eval(labels);
+    assert.deepEqual(short.slice(0, 3), ["Anslut", "Öppna SFTP", "Anslut som"], short.join(", "));
+    assert.ok(short.length <= 12, `kort meny: ${short.length} rader`);
+    assert.ok(!short.includes("Anslut med alternativ") && !short.includes("Administration") && !short.includes("Klipp ut"), short.join(", "));
+    assert.equal(short.at(-1), "Visa fler alternativ");
+
+    // Visa fler alternativ: hela menyn på samma plats, utan Visa fler alternativ.
+    await app.click("[data-testid=menu-more]");
+    await app.waitForElement("[data-testid=menu-connect-options]");
+    const full = await app.eval(labels);
+    assert.ok(full.length > short.length + 10, `hela menyn: ${full.length} rader`);
+    assert.ok(full.includes("Administration") && full.includes("Klipp ut") && !full.includes("Visa fler alternativ"), full.join(", "));
+    await app.eval(`document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"})); window.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}))`);
+    await app.waitFor(`!document.querySelector("[role=menu]")`, 5000, "menyn stängd");
+
+    // Skift+högerklick: hela menyn direkt.
+    await app.contextmenu(row(id), { full: true });
+    await app.waitForElement("[data-testid=menu-connect-options]");
+    assert.equal(await app.eval(`!!document.querySelector("[data-testid=menu-more]")`), false);
+    assert.equal((await app.eval(labels)).length, full.length);
+  });
+});
+
+test("Flermarkering flyttar inte trädet; sökrutan markerar allt vid dubbelklick och har en rensaknapp", async (t) => {
+  await withApp(t, async (app) => {
+    const { conns } = await roots(app);
+    const a = await saveConnection(app, conns, "hopp-a", { protocol: "Ssh", host: "127.0.0.1", port: 1 });
+    const b = await saveConnection(app, conns, "hopp-b", { protocol: "Ssh", host: "127.0.0.1", port: 1 });
+    await waitTree(app, "hopp-b");
+    const top = (id) => app.eval(`Math.round(document.querySelector(${JSON.stringify(row(id))}).getBoundingClientRect().top)`);
+    const treeTop = () => app.eval(`Math.round(document.querySelector("[role=tree]").getBoundingClientRect().top)`);
+    await app.click(row(a));
+    const before = { a: await top(a), tree: await treeTop() };
+    await selectRows(app, [a, b]);
+    await app.waitForElement("[data-testid=multi-count]");
+    assert.deepEqual({ a: await top(a), tree: await treeTop() }, before, "trädet ligger kvar när rutan visas");
+    await app.click("[data-testid=multi-count] button");
+    await app.waitFor(`!document.querySelector("[data-testid=multi-count]")`, 5000, "rutan borta");
+    assert.deepEqual({ a: await top(a), tree: await treeTop() }, before, "trädet ligger kvar när rutan försvinner");
+
+    // Sökrutan: ingen rensaknapp när den är tom; dubbelklick markerar hela texten; krysset rensar.
+    assert.equal(await app.eval(`!!document.querySelector("[data-testid=tree-search-clear]")`), false);
+    await app.fill("[data-testid=tree-search]", "hopp a b");
+    await app.waitForElement("[data-testid=tree-search-clear]");
+    await app.eval(`(() => { const el = document.querySelector("[data-testid=tree-search]"); el.focus(); el.setSelectionRange(1, 2); el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); })()`);
+    assert.deepEqual(await app.eval(`(() => { const el = document.querySelector("[data-testid=tree-search]"); return [el.selectionStart, el.selectionEnd]; })()`), [0, 8]);
+    await app.click("[data-testid=tree-search-clear]");
+    await app.waitFor(`document.querySelector("[data-testid=tree-search]").value === "" && !document.querySelector("[data-testid=tree-search-clear]")`, 5000, "sökningen rensad");
+    await waitTree(app, "hopp-a");
+  });
+});
+
+test("Dölj panelen automatiskt: visas när pekaren vilar på ikonen och döljs när pekaren lämnar den eller en anslutning öppnas", async (t) => {
+  const tcp = await tcpServer();
+  t.after(() => tcp.close());
+  await withApp(t, async (app) => {
+    const { conns } = await roots(app);
+    const id = await saveConnection(app, conns, "dold-panel", { protocol: "Ssh", host: "127.0.0.1", port: tcp.port });
+    await waitTree(app, "dold-panel");
+    const visible = `getComputedStyle(document.querySelector("[data-testid=sidebar]")).visibility === "visible"`;
+    const mainLeft = () => app.eval(`Math.round(document.querySelector("main.main").getBoundingClientRect().left)`);
+    const fire = (sel, type) => app.eval(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new MouseEvent(${JSON.stringify(type)}))`);
+    const pinnedLeft = await mainLeft();
+    assert.ok(pinnedLeft > 200, `fäst panel tar plats (${pinnedLeft})`);
+
+    await app.click("[data-testid=sidebar-pin]");
+    await app.waitFor(`document.querySelector("[data-testid=sidebar]").dataset.autohide === "true" && !(${visible})`, 5000, "panelen döljs");
+    assert.ok((await mainLeft()) < 60, "flikytan tar panelens plats");
+
+    // Pekaren på ikonen visar panelen ovanpå flikarna; när den lämnar döljs den.
+    await fire("[data-testid=rail-connections]", "mouseenter");
+    await app.waitFor(visible, 5000, "panelen visas");
+    assert.ok((await mainLeft()) < 60, "panelen ligger ovanpå, flikytan flyttas inte");
+    await fire("[data-testid=rail-connections]", "mouseleave");
+    await app.waitFor(`!(${visible})`, 5000, "panelen döljs när pekaren lämnar");
+
+    // En anslutning från panelen döljer den.
+    await fire("[data-testid=rail-connections]", "mouseenter");
+    await fire("[data-testid=sidebar]", "mouseenter");
+    await app.waitFor(visible, 5000, "panelen visas");
+    await app.dblclick(row(id));
+    await app.waitFor(`!(${visible})`, 15000, "panelen döljs när anslutningen öppnas");
+    // Utan inloggning frågar Remotish efter lösenordet; panelen är redan dold.
+    await app.waitForElement("[data-testid=password-cancel]", 15000);
+    await app.click("[data-testid=password-cancel]");
+
+    // Ctrl+B visar panelen; fäst den igen.
+    await app.eval(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true }))`);
+    await app.waitFor(visible, 5000, "Ctrl+B visar panelen");
+    await app.click("[data-testid=sidebar-pin]");
+    await app.waitFor(`document.querySelector("[data-testid=sidebar]").dataset.autohide === "false"`, 5000, "fäst igen");
+    assert.equal(await mainLeft(), pinnedLeft);
+    assert.equal(await app.eval(`localStorage.getItem("remotish-sidebar-autohide")`), "0");
   });
 });
