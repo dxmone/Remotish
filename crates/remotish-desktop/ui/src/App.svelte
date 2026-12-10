@@ -2,6 +2,7 @@
   // Huvudlayout: aktivitetsremsa, sidopanel, flikar med sessioner och statusfält.
   import logo from "./assets/logo.png";
   import { onMount } from "svelte";
+  import { invoke } from "@tauri-apps/api/core";
   import { Network, Command, Sun, Moon, Settings2, ArrowRightLeft, ScrollText, RefreshCw, History } from "@lucide/svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import { views } from "./lib/views";
@@ -14,6 +15,7 @@
   import ScriptDialogs from "./components/term/ScriptDialogs.svelte";
   import SshPrompts from "./components/term/SshPrompts.svelte";
   import UpdatePrompt from "./components/UpdatePrompt.svelte";
+  import Tooltip from "./components/Tooltip.svelte";
   import { term } from "./lib/term-state.svelte";
 
   let sidebarWidth = $state(Number(localStorage.getItem("remotish-sidebar") ?? 300));
@@ -62,6 +64,30 @@
 
   onMount(() => {
     app.init();
+  });
+
+  // Flikytans storlek till backenden: en ny RDP-session får den som upplösning (remote.rs
+  // `ui_view_size`), även när sidopanelen är dold. Flikraden och fjärrskrivbordets verktygsrad
+  // (44 px) räknas bort.
+  let mainEl: HTMLElement | undefined = $state();
+  $effect(() => {
+    if (!mainEl) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const report = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!mainEl) return;
+        const tabbar = (mainEl.querySelector(".tabbar") as HTMLElement | null)?.offsetHeight ?? 40;
+        invoke("ui_view_size", { width: mainEl.clientWidth, height: mainEl.clientHeight - tabbar - 44 }).catch(() => {});
+      }, 150);
+    };
+    const ro = new ResizeObserver(report);
+    ro.observe(mainEl);
+    report();
+    return () => {
+      ro.disconnect();
+      clearTimeout(timer);
+    };
   });
 
   function keydown(e: KeyboardEvent) {
@@ -145,7 +171,7 @@
   {/if}
 
   <!-- Klick i flikytan döljer en automatiskt visad panel. -->
-  <main class="main" onpointerdown={() => !pinned && (peek = false)}>
+  <main class="main" bind:this={mainEl} onpointerdown={() => !pinned && (peek = false)}>
     <!-- Flikar, flikgrupper och sida vid sida (TabArea.svelte). -->
     <TabArea />
   </main>
@@ -168,6 +194,7 @@
 <ScriptDialogs />
 <SshPrompts />
 {#if sessionWindowId === null}<DataLayer /><UpdatePrompt />{/if}
+<Tooltip />
 
 <div class="toasts" aria-live="polite">
   {#each app.toasts as t (t.id)}

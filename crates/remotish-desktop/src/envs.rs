@@ -205,6 +205,12 @@ pub async fn env_open_sql(state: State<'_, Shared>, form: SqlForm, remember: Opt
 /// Ansluter till en Rocket-databas och byter miljö. Körs i kontrollerns tokio-runtime; låset
 /// hålls inte under väntan.
 pub async fn open_sql(state: &State<'_, Shared>, form: SqlForm) -> R<usize> {
+    open_sql_within(state, form, None).await
+}
+
+/// Som [`open_sql`], men anslutningen till servern får ta högst `connect_timeout` (den delade
+/// miljön vid start, se shared_env.rs).
+pub async fn open_sql_within(state: &State<'_, Shared>, form: SqlForm, connect_timeout: Option<std::time::Duration>) -> R<usize> {
     let target = form.target()?;
     let name = format!("{} / {}", target.server, target.database);
     let offline = crate::offline::OfflineTarget { form: form.clone(), name: name.clone() };
@@ -213,7 +219,12 @@ pub async fn open_sql(state: &State<'_, Shared>, form: SqlForm) -> R<usize> {
         c.set_status(format!("Ansluter till {}…", target.server));
         let form = form.clone();
         c.runtime.spawn(async move {
-            let mut store = RocketSqlStore::connect(&target).await.map_err(|e| e.to_string())?;
+            let connect = RocketSqlStore::connect(&target);
+            let connected = match connect_timeout {
+                Some(t) => tokio::time::timeout(t, connect).await.map_err(|_| format!("servern svarade inte inom {} sekunder", t.as_secs()))?,
+                None => connect.await,
+            };
+            let mut store = connected.map_err(|e| e.to_string())?;
             let snapshot = crate::vault::load_sql(&mut store, &form).await?;
             Ok::<_, String>((store, snapshot))
         })

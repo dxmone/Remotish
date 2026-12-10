@@ -856,6 +856,8 @@ export interface UpdateState {
   current: string;
   auto: boolean;
   portable: boolean;
+  /** Installerat för hela datorn utan skrivrätt: uppdateringen kräver administratör. */
+  managed: boolean;
   checking: boolean;
   downloading: boolean;
   received: number;

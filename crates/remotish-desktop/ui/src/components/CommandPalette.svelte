@@ -1,8 +1,12 @@
 <script lang="ts">
   // Kommandopalett (Ctrl+K): sök bland anslutningar eller skriv en adress för snabbanslutning.
-  import { Search, Zap, CornerDownLeft } from "@lucide/svelte";
+  // Den markerade anslutningen erbjuder "som <senast använda inloggning>" (Anslut som → Senast
+  // använda): Skift+Enter eller klick ansluter med den, Tab byter till nästa senast använda.
+  import { Search, Zap, CornerDownLeft, UserRound } from "@lucide/svelte";
   import NodeIcon from "./NodeIcon.svelte";
   import { app } from "../lib/state.svelte";
+  import { data } from "../lib/data.svelte";
+  import { dataApi, type ConnectAs } from "../lib/api-data";
 
   let query = $state("");
   let index = $state(0);
@@ -27,6 +31,40 @@
 
   $effect(() => input?.focus());
 
+  // Senast använda inloggningar för den markerade anslutningen.
+  type LastUsed = { label: string; connectAs: ConnectAs };
+  const cache = new Map<string, LastUsed[]>();
+  let lastUsed = $state<LastUsed[]>([]);
+  let asIndex = $state(0);
+  const activeNode = $derived(index < results.length ? results[index].node : null);
+  $effect(() => {
+    const n = activeNode;
+    asIndex = 0;
+    if (!n || !n.rights.read || !n.rights.connectAs) {
+      lastUsed = [];
+      return;
+    }
+    const id = n.id;
+    lastUsed = cache.get(id) ?? [];
+    if (cache.has(id)) return;
+    dataApi
+      .connectAsOptions(id)
+      .then((o) => {
+        cache.set(id, o.lastUsed);
+        if (activeNode?.id === id) lastUsed = o.lastUsed;
+      })
+      .catch(() => cache.set(id, []));
+  });
+  const as = $derived(lastUsed[asIndex] ?? null);
+
+  function chooseAs(i: number) {
+    const n = results[i]?.node;
+    const ca = as;
+    if (!n || !ca) return;
+    close();
+    data.connectAs(n.id, ca.connectAs);
+  }
+
   function close() {
     app.paletteOpen = false;
   }
@@ -40,7 +78,9 @@
   function keydown(e: KeyboardEvent) {
     if (e.key === "ArrowDown") index = (index + 1) % Math.max(total, 1);
     else if (e.key === "ArrowUp") index = (index - 1 + total) % Math.max(total, 1);
+    else if (e.key === "Enter" && e.shiftKey && as) chooseAs(index);
     else if (e.key === "Enter") choose(index);
+    else if (e.key === "Tab" && lastUsed.length > 1) asIndex = (asIndex + (e.shiftKey ? lastUsed.length - 1 : 1)) % lastUsed.length;
     else if (e.key === "Escape") close();
     else return;
     e.preventDefault();
@@ -69,6 +109,22 @@
           <span class="name">{r.node.text}</span>
           <span class="path">{r.path}</span>
           <span class="host mono">{r.node.host ?? ""}</span>
+          {#if i === index && as}
+            <!-- svelte-ignore a11y_click_events_have_key_events -->
+            <span
+              class="as"
+              role="button"
+              tabindex="-1"
+              title={lastUsed.length > 1 ? "Skift+Enter ansluter som den här inloggningen, Tab byter till nästa senast använda" : "Skift+Enter ansluter som den här inloggningen"}
+              onclick={(e) => {
+                e.stopPropagation();
+                chooseAs(i);
+              }}
+              data-testid="palette-connect-as"
+            >
+              <UserRound size={13} /> som <b>{as.label}</b>{#if lastUsed.length > 1}<span class="count">{asIndex + 1}/{lastUsed.length}</span>{/if}<span class="kbd">⇧↵</span>
+            </span>
+          {/if}
         </button>
       {/each}
       {#if quick}
@@ -162,6 +218,35 @@
   .host {
     color: var(--text-muted);
     font-size: var(--text-xs);
+  }
+  .as {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 45%;
+    padding: 2px 6px 2px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .as:hover {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+  .as b {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .as .count {
+    color: var(--text-faint);
   }
   .quick .name {
     flex: 1;

@@ -211,7 +211,7 @@
       {#if upd}
         <div class="row">
           <div class="lbl"><div class="name">Uppdatera automatiskt</div><div class="desc">Söker efter nya versioner på GitHub när appen startar och var sjätte timme, laddar ner dem och frågar om de ska installeras nu eller senare.</div></div>
-          <input type="checkbox" checked={upd.auto} disabled={upd.portable} onchange={(e) => setAuto(e.currentTarget.checked)} data-testid="update-auto" />
+          <input type="checkbox" checked={upd.auto} disabled={upd.portable || upd.managed} onchange={(e) => setAuto(e.currentTarget.checked)} data-testid="update-auto" />
         </div>
         <div class="row">
           <div class="lbl" data-testid="update-status">
@@ -228,6 +228,7 @@
               <div class="desc">{upd.checked ? "Det här är den senaste versionen." : "Sök efter en nyare version."}</div>
             {/if}
             {#if upd.error}<div class="desc warn" data-testid="update-error">{upd.error}</div>{/if}
+            {#if upd.managed && !upd.portable}<div class="desc" data-testid="update-managed">Remotish är installerat för hela datorn: uppdateringar installeras av en administratör och laddas inte ner automatiskt.</div>{/if}
             {#if upd.portable}<div class="desc">Den portabla versionen uppdateras genom att packa upp den nya versionen från releasesidan.</div>{/if}
           </div>
           <div class="act">

@@ -1285,3 +1285,43 @@ test("Dölj panelen automatiskt: visas när pekaren vilar på ikonen och döljs 
     assert.equal(await app.eval(`localStorage.getItem("remotish-sidebar-autohide")`), "0");
   });
 });
+
+test("Ctrl+K: den markerade anslutningen erbjuder senast använda inloggning (Skift+Enter, Tab byter)", async (t) => {
+  const tcp = await tcpServer();
+  try {
+    await withApp(t, async (app) => {
+      const { conns, creds } = await roots(app);
+      const drift = await saveCredential(app, creds, "Drift-admin", "drift", "pw1");
+      const annan = await saveCredential(app, creds, "Annan", "annan", "pw2");
+      const x = await saveConnection(app, conns, "pal-x", { protocol: "Telnet", host: "127.0.0.1", port: tcp.port });
+      const y = await saveConnection(app, conns, "pal-y", { protocol: "Telnet", host: "127.0.0.1", port: tcp.port });
+      await waitTree(app, "pal-y");
+      // Senast använda: först Drift-admin, sedan Annan (står först).
+      await app.invoke("connect_as", { id: x, connectAs: { kind: "credential", id: drift } });
+      await app.invoke("connect_as", { id: x, connectAs: { kind: "credential", id: annan } });
+      await app.waitFor(`window.__TAURI_INTERNALS__.invoke("connect_as_options", { id: ${JSON.stringify(y)} }).then(o => o.lastUsed.length === 2)`, 10000, "två senast använda");
+
+      await app.click("button.new-tab");
+      await app.waitForElement("[data-testid=palette-input]");
+      await app.fill("[data-testid=palette-input]", "pal-y");
+      const chip = `document.querySelector("[data-testid=palette-connect-as]")?.textContent`;
+      await app.waitFor(`${chip}?.includes("som Annan") && ${chip}.includes("1/2")`, 10000, "som Annan");
+      await app.key("Tab");
+      await app.waitFor(`${chip}?.includes("som Drift-admin") && ${chip}.includes("2/2")`, 5000, "Tab byter");
+      assert.equal(await app.eval(`document.activeElement?.dataset.testid`), "palette-input", "fokus stannar i sökrutan");
+      await app.key("Enter", { shift: true });
+      await app.waitFor(`!document.querySelector("[data-testid=palette-input]")`, 5000, "paletten stängs");
+      await waitForSession(app, `s => s.connection === ${JSON.stringify(y)}`, 15000);
+      const after = await app.invoke("connect_as_options", { id: y });
+      assert.deepEqual(after.lastUsed[0].connectAs, { kind: "credential", id: drift }, "ansluten som Drift-admin");
+
+      // Vanlig Enter ansluter som förut (anslutningens egen inloggning).
+      await app.click("button.new-tab");
+      await app.waitForElement("[data-testid=palette-input]");
+      await app.fill("[data-testid=palette-input]", "pal-x");
+      await app.waitFor(`${chip}?.includes("som Drift-admin")`, 10000, "senast använda först");
+    });
+  } finally {
+    tcp.close();
+  }
+});

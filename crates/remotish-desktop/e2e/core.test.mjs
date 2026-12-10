@@ -70,3 +70,21 @@ test("temat byts och sparas", async (t) => {
     assert.equal(await app.eval(`localStorage.getItem("remotish-theme")`), "light");
   });
 });
+
+test("tooltips visas direkt när pekaren vilar på en knapp och försvinner när den lämnar", async (t) => {
+  await withApp(t, async (app) => {
+    const sel = `button[aria-label="Sök och anslut"]`;
+    await app.waitForElement(sel);
+    const r = await app.eval(`(() => { const b = document.querySelector('${sel}').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+    await app.mouse("move", 700, 400);
+    const t0 = Date.now();
+    await app.mouse("move", r.x, r.y);
+    const text = await app.waitFor(`document.querySelector("[data-testid=tooltip]")?.textContent`, 2000, "tooltipen");
+    assert.ok(Date.now() - t0 < 1000, "direkt");
+    assert.equal(text, "Sök och anslut (Ctrl+K)");
+    assert.equal(await app.eval(`document.querySelector('${sel}').hasAttribute("title")`), false, "ingen inbyggd tooltip samtidigt");
+    await app.mouse("move", 700, 400);
+    await app.waitFor(`!document.querySelector("[data-testid=tooltip]")`, 2000, "tooltipen försvinner");
+    assert.equal(await app.eval(`document.querySelector('${sel}').getAttribute("title")`), "Sök och anslut (Ctrl+K)", "title återställs");
+  });
+});

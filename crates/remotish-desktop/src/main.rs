@@ -17,6 +17,7 @@ mod portable;
 mod prefs;
 mod rights;
 mod rocket_connect;
+mod shared_env;
 mod shortcut;
 mod sync;
 // Grafiska sessioner (VNC, RDP)
@@ -82,6 +83,7 @@ fn main() {
         .on_window_event(windows::on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            remote::ui_view_size,
             updater::update_state,
             updater::update_set_auto,
             updater::update_check,

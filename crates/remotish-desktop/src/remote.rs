@@ -744,8 +744,14 @@ impl Controller {
         Ok(())
     }
 
-    /// Ungefärlig storlek på flikytan (logiska pixlar), som standardupplösning för inbäddad RDP.
+    /// Flikytans storlek (logiska pixlar), som standardupplösning för inbäddad RDP: den som
+    /// webbvyn rapporterat ([`ui_view_size`]), annars uppskattad ur fönstrets storlek.
     fn default_rdp_size(&self) -> (u16, u16) {
+        let reported = VIEW_SIZE.load(std::sync::atomic::Ordering::Relaxed);
+        if reported != 0 {
+            let (w, h) = ((reported >> 32) as f64, (reported & 0xffff_ffff) as f64);
+            return ((w.clamp(640.0, 3840.0) as u16) & !7, (h.clamp(480.0, 2160.0) as u16) & !1);
+        }
         let Some(win) = self.app.get_webview_window("main") else { return (1280, 800) };
         let (Ok(size), Ok(scale)) = (win.inner_size(), win.scale_factor()) else { return (1280, 800) };
         let logical = size.to_logical::<f64>(scale);
@@ -1437,5 +1443,19 @@ mod tests {
         assert_eq!(buf, rgb, "PNG ska vara förlustfri");
         eprintln!("1080p PNG: {ms:.1} ms, {} KB", png.len() / 1024);
         assert!(png.len() < 1_500_000, "{} byte", png.len());
+    }
+}
+
+/// Den grafiska flikens yta (bredd << 32 | höjd, logiska pixlar), som webbvyn rapporterar när
+/// huvudytan ändrar storlek (t.ex. när sidopanelen döljs). 0 = inte rapporterad.
+static VIEW_SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Webbvyn rapporterar ytan som en grafisk session får (flikytan under flikraden och
+/// verktygsraden), så att en ny RDP-session får rätt upplösning direkt.
+#[tauri::command]
+pub fn ui_view_size(width: f64, height: f64) {
+    if width.is_finite() && height.is_finite() && width >= 1.0 && height >= 1.0 {
+        let v = ((width.round() as u64) << 32) | (height.round() as u64 & 0xffff_ffff);
+        VIEW_SIZE.store(v, std::sync::atomic::Ordering::Relaxed);
     }
 }

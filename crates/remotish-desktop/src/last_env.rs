@@ -156,7 +156,9 @@ pub async fn env_restore(state: State<'_, Shared>) -> R<RestoreOutcome> {
     }
     let dir = data_dir();
     match load(&dir) {
-        None | Some(LastEnvironment::Local { .. }) => Ok(RestoreOutcome::None),
+        // Första starten för användaren: den delade miljön från installationen (shared_env.rs).
+        None => Ok(open_shared(&state, &dir).await),
+        Some(LastEnvironment::Local { .. }) => Ok(RestoreOutcome::None),
         Some(env @ LastEnvironment::Sql { .. }) => {
             let Some((form, remember)) = env.sql_form() else { return Ok(RestoreOutcome::None) };
             if !sql_ready(&form) {
@@ -177,6 +179,23 @@ pub async fn env_restore(state: State<'_, Shared>) -> R<RestoreOutcome> {
                 Ok(()) => Ok(RestoreOutcome::Opened { environment: c.environment.clone() }),
                 Err(e) => Ok(RestoreOutcome::RocketFile { path, error: Some(e) }),
             }
+        }
+    }
+}
+
+/// Öppnar den delade miljön (Windows-inloggning, kort tidsgräns). Går det inte fortsätter
+/// Remotish tyst med den lokala miljön; statusraden säger varför.
+async fn open_shared(state: &State<'_, Shared>, dir: &Path) -> RestoreOutcome {
+    let Some(shared) = crate::shared_env::find(dir) else { return RestoreOutcome::None };
+    let form = shared.form();
+    match crate::envs::open_sql_within(state, form.clone(), Some(crate::shared_env::CONNECT_TIMEOUT)).await {
+        Ok(_) => {
+            remember(dir, LastEnvironment::sql(&form, false));
+            RestoreOutcome::Opened { environment: state.lock().environment.clone() }
+        }
+        Err(e) => {
+            state.lock().set_status(format!("Den delade miljön {} kunde inte öppnas ({e}); den lokala miljön används.", shared.name()));
+            RestoreOutcome::None
         }
     }
 }

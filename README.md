@@ -46,6 +46,22 @@ Lösenord från andra program dekrypteras aldrig; krypterade fält bevaras orör
 SecureCRT och VanDyke är varumärken som tillhör VanDyke Software, Inc. Rocket Remote Desktop tillhör sin
 respektive ägare. Remotish är ett fristående projekt utan koppling till dessa företag.
 
+## Installation för flera användare (t.ex. RDS-värd)
+
+- Installationsprogrammet (`*-setup.exe`) frågar om Remotish ska installeras för alla användare på datorn eller bara för den som installerar.
+- Den valfria sidan **Delad miljö** anger en delad databas, med server (t.ex. `sql01\INST`) och databas. Remotish öppnar den första gången någon startar programmet på datorn, med var och ens Windows-inloggning. Om servern inte svarar inom 5 sekunder, eller om behörighet saknas, startar Remotish med den lokala miljön.
+- Valet sparas en gång i `shared-environment.ini`: i `%ProgramData%\Remotish` vid installation för hela datorn och annars i `%APPDATA%\Remotish`. Uppdateringar skriver aldrig över filen.
+- MSI-paketet har ingen sådan sida. Där kan filen skapas för hand:
+
+  ```ini
+  [SharedEnvironment]
+  Server=sql01\INST
+  Database=Miljö
+  TrustServerCertificate=0
+  ```
+
+- Vid installation för hela datorn laddas uppdateringar inte ner automatiskt, eftersom de installeras av en administratör.
+
 ## Bygga och köra
 
 ```powershell

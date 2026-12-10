@@ -90,6 +90,8 @@ export class App {
       ? {}
       : {
           REMOTISH_DATA_DIR: dir,
+          // Datorns delade inställningar (shared_env.rs): aldrig den riktiga ProgramData-katalogen.
+          REMOTISH_MACHINE_DIR: join(dir, "machine"),
           REMOTISH_DOWNLOAD_DIR: join(dir, "downloads"),
           // Egen WebView2-profil per körning, så att tester inte delar localStorage.
           WEBVIEW2_USER_DATA_FOLDER: join(dir, "webview2"),

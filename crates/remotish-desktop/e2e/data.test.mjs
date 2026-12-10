@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, rmSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import http from "node:http";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { App, withApp, waitForSession, needServer, repoRoot, sleep, sqlcmd, createRocketDb } from "./harness.mjs";
@@ -732,5 +733,59 @@ test("uppdateringar: automatisk sökning och nedladdning frågar Installera nu/S
     });
   } finally {
     srv.close();
+  }
+});
+
+test("delad miljö från installationen: utan svar eller behörighet öppnas den lokala miljön tyst och snabbt", async (t) => {
+  // En server som tar emot anslutningen men aldrig svarar (tidsgränsen), och en stängd port.
+  const silent = [];
+  const hang = net.createServer((c) => {
+    silent.push(c);
+    c.on("error", () => {});
+  });
+  await new Promise((r) => hang.listen(0, "127.0.0.1", r));
+  const closed = await new Promise((r) => {
+    const s = net.createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => r(p));
+    });
+  });
+  try {
+    for (const [what, port, re] of [
+      ["tidsgräns", hang.address().port, /svarade inte inom 5 sekunder/],
+      ["stängd port", closed, /kunde inte öppnas/],
+    ]) {
+      const dataDir = tmp();
+      mkdirSync(join(dataDir, "machine"), { recursive: true });
+      // Som installationsprogrammet skriver den (WriteINIStr).
+      writeFileSync(join(dataDir, "machine", "shared-environment.ini"), `[SharedEnvironment]\r\nServer=127.0.0.1,${port}\r\nDatabase=RocketDb\r\nTrustServerCertificate=1\r\n`);
+      const started = Date.now();
+      await withApp(t, { dataDir }, async (app) => {
+        const status = await app.waitFor(
+          `window.__TAURI_INTERNALS__.invoke("app_info").then(i => i.status.includes("Den delade miljön") ? i.status : null)`,
+          20000,
+          `statusraden (${what})`,
+        );
+        assert.match(status, /127\.0\.0\.1,\d+ \/ RocketDb/);
+        assert.match(status, /den lokala miljön används/);
+        assert.match(status, re, what);
+        assert.ok(Date.now() - started < 20000, "inom kort tid");
+        const info = await app.invoke("app_info");
+        assert.equal(info.backend, "local", "den lokala miljön");
+        assert.equal(await app.eval(`document.querySelectorAll("[role=dialog]").length`), 0, "ingen dialog");
+      });
+      // Ingen senast öppnad miljö sparas: nästa start försöker igen.
+      const prefs = existsSync(join(dataDir, "desktop-settings.json")) ? JSON.parse(readFileSync(join(dataDir, "desktop-settings.json"), "utf8")) : {};
+      assert.ok(!JSON.stringify(prefs.lastEnvironment ?? null).includes("RocketDb"), what);
+      try {
+        rmSync(dataDir, { recursive: true, force: true });
+      } catch {
+        // appen släpper filerna strax efter att den stängts
+      }
+    }
+  } finally {
+    for (const c of silent) c.destroy();
+    hang.close();
   }
 });

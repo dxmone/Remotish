@@ -59,6 +59,8 @@ pub struct UpdateState {
     pub current: &'static str,
     pub auto: bool,
     pub portable: bool,
+    /// Installerat för hela datorn utan skrivrätt (se [`managed`]).
+    pub managed: bool,
     pub checking: bool,
     pub downloading: bool,
     /// Nedladdat hittills (byte), medan `downloading`.
@@ -111,12 +113,30 @@ fn portable() -> bool {
     crate::portable::portable_root().is_some()
 }
 
+/// Installerat för hela datorn (t.ex. Program Files på en RDS-värd): användaren kan inte skriva i
+/// programkatalogen. Då laddas inget ner automatiskt; "Installera nu" kräver administratör (UAC).
+fn managed() -> bool {
+    static MANAGED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MANAGED.get_or_init(|| {
+        let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) else { return false };
+        let probe = dir.join(format!(".remotish-write-{}", std::process::id()));
+        match std::fs::File::create(&probe) {
+            Ok(_) => {
+                let _ = std::fs::remove_file(&probe);
+                false
+            }
+            Err(_) => true,
+        }
+    })
+}
+
 fn state() -> UpdateState {
     let auto = load_prefs().auto;
     with(|i| UpdateState {
         current: CURRENT,
         auto,
         portable: portable(),
+        managed: managed(),
         checking: i.checking,
         downloading: i.downloading,
         received: i.received,
@@ -165,7 +185,8 @@ struct Asset {
 }
 
 fn agent() -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).build();
+    // Windows egna certifikatlager (SChannel), så att även företagsproxyer med egen rot-CA fungerar.
+    let tls = ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build();
     ureq::Agent::config_builder().tls_config(tls).timeout_connect(Some(Duration::from_secs(15))).timeout_recv_response(Some(Duration::from_secs(30))).build().into()
 }
 
@@ -368,7 +389,7 @@ fn download(app: &AppHandle) -> R<()> {
 /// Automatisk uppdatering: söker, laddar ner och frågar (en gång per version och start).
 fn auto_round(app: &AppHandle) {
     with(|i| i.last_auto = Some(Instant::now()));
-    if portable() || with(|i| i.checking || i.downloading) {
+    if portable() || managed() || with(|i| i.checking || i.downloading) {
         return;
     }
     if check(app).unwrap_or(false) && download(app).is_ok() {
@@ -408,7 +429,7 @@ pub fn update_state() -> UpdateState {
 #[tauri::command]
 pub async fn update_set_auto(app: AppHandle, auto: bool) -> R<UpdateState> {
     save_prefs(&Prefs { auto })?;
-    if auto && !portable() {
+    if auto && !portable() && !managed() {
         let a = app.clone();
         tauri::async_runtime::spawn_blocking(move || auto_round(&a));
     }
@@ -499,5 +520,13 @@ mod tests {
         let Releases::Many(list) = serde_json::from_str(json).unwrap() else { panic!("lista") };
         assert_eq!(newest(list).unwrap().0.to_string(), "0.1.4");
         assert!(matches!(serde_json::from_str::<Releases>(r#"{"tag_name":"v1.0.0"}"#).unwrap(), Releases::One(_)));
+    }
+
+    /// Mot riktiga GitHub (nätverk): `cargo test -p remotish-desktop -- --ignored github`.
+    #[test]
+    #[ignore]
+    fn github_is_reachable_over_tls() {
+        let found = fetch_latest().expect("GitHub nås över TLS");
+        assert!(found.is_some(), "en release med installationsprogram");
     }
 }
