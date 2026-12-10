@@ -159,6 +159,50 @@ pub fn sftp_upload(state: State<Shared>, id: SessionId, paths: Vec<String>) -> R
     state.lock().sftp_upload(id, paths.into_iter().map(PathBuf::from).collect())
 }
 
+/// FTP/FTPS-anslutning från sidan Filöverföring.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FtpRequest {
+    /// "ftp", "ftps" (explicit) eller "ftps-implicit".
+    pub protocol: String,
+    pub host: String,
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub accept_invalid_cert: bool,
+    pub path: Option<String>,
+}
+
+/// Öppnar en FTP- eller FTPS-flik. Kräver rätten att snabbansluta (en adress utan sparad anslutning).
+#[tauri::command]
+pub fn ftp_connect(state: State<Shared>, request: FtpRequest) -> R<SessionId> {
+    let mut c = state.lock();
+    c.require_global(remotish_core::security::QUICK_CONNECT, "ansluta med FTP")?;
+    let params = remotish_session::ftp::FtpParams {
+        host: request.host.trim().to_string(),
+        port: request.port.filter(|p| *p > 0),
+        username: request.username,
+        password: request.password,
+        security: crate::sftp::ftp_security(&request.protocol)?,
+        accept_invalid_certs: request.accept_invalid_cert,
+    };
+    c.start_ftp(params, request.path.filter(|p| !p.trim().is_empty()))
+}
+
+/// En mapp på den här datorn (den lokala panelen i filöverföringen).
+#[tauri::command]
+pub fn local_list(path: Option<String>) -> R<crate::sftp::LocalListing> {
+    crate::sftp::local_list(path)
+}
+
+#[tauri::command]
+pub fn local_mkdir(dir: String, name: String) -> R<String> {
+    crate::sftp::local_mkdir(&dir, &name)
+}
+
 /// Uppladdning av en fil som släppts i webbvyn (innehållet skickas rått; rubrikerna
 /// `x-sftp-id` och `x-file-name` anger flik och filnamn).
 #[tauri::command]

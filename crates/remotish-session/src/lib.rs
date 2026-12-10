@@ -4,6 +4,7 @@
 //! [`SessionEvent`] via kanaler, så att nätverk och I/O aldrig blockerar gränssnittet.
 
 pub mod capi;
+pub mod ftp;
 pub mod graphic;
 pub mod gss;
 pub mod known_hosts;

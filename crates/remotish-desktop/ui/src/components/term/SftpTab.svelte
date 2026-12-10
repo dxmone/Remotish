@@ -1,9 +1,11 @@
 <script lang="ts">
-  // SFTP-flik (SFTP-anslutning eller SFTP-flik för en SSH-session): bläddra, ladda upp/ned med
-  // förlopp, dra och släpp filer från Utforskaren, ny mapp, byt namn och ta bort.
+  // Filöverföringsflik (SFTP-anslutning, SFTP-flik för en SSH-session eller FTP/FTPS): den här
+  // datorn till vänster (LocalPane) och servern till höger. Ladda upp/ned filer och mappar med
+  // förlopp, dra mellan panelerna eller från Utforskaren, ny mapp, byt namn och ta bort.
   import { onMount } from "svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
-  import { ArrowUp, RefreshCw, Upload, Download, FolderPlus, Pencil, Trash2, Folder, File, FileText, FileArchive, FileCode2, Image, HardDriveDownload, CheckCircle2, CircleX, LoaderCircle, House } from "@lucide/svelte";
+  import { ArrowUp, RefreshCw, Upload, Download, FolderPlus, Pencil, Trash2, Folder, File, FileText, FileArchive, FileCode2, Image, HardDriveDownload, CheckCircle2, CircleX, LoaderCircle, House, PanelLeft, ArrowLeft } from "@lucide/svelte";
+  import LocalPane from "./LocalPane.svelte";
   import TextPrompt from "../TextPrompt.svelte";
   import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
   import { app } from "../../lib/state.svelte";
@@ -22,6 +24,25 @@
   let prompt = $state<{ title: string; label: string; value: string; confirm: string; danger?: boolean; message?: string; submit: (x: string) => void } | null>(null);
   let menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
   let root = $state<HTMLDivElement>();
+  let remoteEl = $state<HTMLDivElement>();
+  // Den här datorns filer bredvid servern (valet sparas).
+  let showLocal = $state(localStorage.getItem("remotish-transfer-local") !== "0");
+  let localPath = $state("");
+  let localRefresh = $state(0);
+  function toggleLocal() {
+    showLocal = !showLocal;
+    localStorage.setItem("remotish-transfer-local", showLocal ? "1" : "0");
+  }
+  // En nedladdning som blir klar visas i den lokala panelen.
+  let doneDownloads = new Set<number>();
+  $effect(() => {
+    for (const t of v?.transfers ?? []) {
+      if (!t.upload && t.done && !doneDownloads.has(t.id)) {
+        doneDownloads.add(t.id);
+        localRefresh++;
+      }
+    }
+  });
 
   onMount(() => {
     const id = s?.id;
@@ -50,7 +71,7 @@
   });
 
   function inside(pos: { x: number; y: number }) {
-    const r = root!.getBoundingClientRect();
+    const r = (remoteEl ?? root!).getBoundingClientRect();
     const x = pos.x / devicePixelRatio;
     const y = pos.y / devicePixelRatio;
     return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
@@ -118,9 +139,16 @@
     app.run(() => termApi.sftpUpload(id, paths));
   }
 
-  async function download(names = files) {
+  // Markerade filer och mappar; till den lokala panelens mapp när den visas.
+  async function download(names = selected) {
     if (!names.length) return;
-    await app.run(() => termApi.sftpDownload(id, names));
+    await app.run(() => termApi.sftpDownload(id, names, showLocal && localPath ? localPath : undefined));
+  }
+
+  function dragStart(e: DragEvent, name: string) {
+    if (!selected.includes(name)) selected = [name];
+    e.dataTransfer?.setData("application/x-remotish-remote", JSON.stringify(selected));
+    if (e.dataTransfer) e.dataTransfer.effectAllowed = "copy";
   }
 
   async function downloadTo() {
@@ -159,7 +187,7 @@
       y: ev.clientY,
       items: [
         ...(e?.isDir ? [{ label: "Öppna", icon: Folder, action: () => open(e) } satisfies MenuItem] : []),
-        { label: "Ladda ned", icon: Download, disabled: !files.length, action: () => download() },
+        { label: showLocal ? "Ladda ned till den här datorn" : "Ladda ned", icon: Download, disabled: !selected.length, action: () => download() },
         { label: "Ladda ned till…", icon: HardDriveDownload, disabled: !files.length, action: downloadTo },
         { label: "Ladda upp hit…", icon: Upload, action: pickUpload },
         "separator",
@@ -188,6 +216,12 @@
   async function drop(e: DragEvent) {
     e.preventDefault();
     dragging = false;
+    // Från den lokala panelen.
+    const local = e.dataTransfer?.getData("application/x-remotish-local");
+    if (local) {
+      upload(JSON.parse(local));
+      return;
+    }
     const list = [...(e.dataTransfer?.files ?? [])];
     for (const f of list) {
       const data = new Uint8Array(await f.arrayBuffer());
@@ -199,9 +233,17 @@
 {#if s}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div class="sftp" class:dragging bind:this={root} data-testid="sftp-tab" data-session={s.id} tabindex="0" role="application" onkeydown={keydown}
-    ondragover={(e) => (e.preventDefault(), (dragging = true))} ondragleave={() => (dragging = false)} ondrop={drop}>
+  <div class="sftp" bind:this={root} data-testid="sftp-tab" data-session={s.id} data-protocol={v?.protocol ?? ""} tabindex="0" role="application" onkeydown={keydown}>
+    <div class="panes" class:split={showLocal}>
+    {#if showLocal}
+      <LocalPane bind:path={localPath} canSend={!!v?.connected} refreshKey={localRefresh} onsend={upload} onreceive={(names) => download(names)} />
+    {/if}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="remote" class:dragging bind:this={remoteEl}
+      ondragover={(e) => { const t = e.dataTransfer?.types ?? []; if (t.includes("Files") || t.includes("application/x-remotish-local")) { e.preventDefault(); dragging = true; } }}
+      ondragleave={() => (dragging = false)} ondrop={drop}>
     <div class="bar">
+      <button class="btn ghost icon sm" class:on={showLocal} title={showLocal ? "Dölj den här datorns filer" : "Visa den här datorns filer"} aria-label="Den här datorn" aria-pressed={showLocal} onclick={toggleLocal} data-testid="sftp-toggle-local"><PanelLeft size={15} /></button>
       <button class="btn ghost icon sm" title="Upp en nivå (Backspace)" aria-label="Upp" disabled={!v?.connected} onclick={() => app.run(() => termApi.sftpUp(id))} data-testid="sftp-up"><ArrowUp size={15} /></button>
       <button class="btn ghost icon sm" title="Uppdatera (F5)" aria-label="Uppdatera" disabled={!v?.connected} onclick={() => navigate(v?.path ?? "/")}><RefreshCw size={14} /></button>
       {#if editingPath}
@@ -220,7 +262,7 @@
       {/if}
       <div class="acts">
         <button class="btn sm" disabled={!v?.connected} onclick={pickUpload} data-testid="sftp-upload"><Upload size={14} />Ladda upp</button>
-        <button class="btn sm" disabled={!files.length} onclick={() => download()} data-testid="sftp-download"><Download size={14} />Ladda ned</button>
+        <button class="btn sm" disabled={!selected.length} title={showLocal ? "Ladda ned markerade filer och mappar till den här datorns mapp" : "Ladda ned till nedladdningsmappen"} onclick={() => download()} data-testid="sftp-download">{#if showLocal}<ArrowLeft size={14} />{:else}<Download size={14} />{/if}Ladda ned</button>
         <span class="sep"></span>
         <button class="btn ghost icon sm" title="Ny mapp" aria-label="Ny mapp" disabled={!v?.connected} onclick={newFolder} data-testid="sftp-mkdir"><FolderPlus size={15} /></button>
         <button class="btn ghost icon sm" title="Byt namn (F2)" aria-label="Byt namn" disabled={selected.length !== 1} onclick={() => rename()} data-testid="sftp-rename"><Pencil size={14} /></button>
@@ -246,7 +288,7 @@
         {#each v.entries as e, i (e.name)}
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <div class="row" class:sel={selected.includes(e.name)} class:dir={e.isDir} role="option" aria-selected={selected.includes(e.name)} tabindex="-1" data-testid="sftp-entry" data-name={e.name}
-            onclick={(ev) => click(ev, e, i)} ondblclick={() => open(e)} oncontextmenu={(ev) => (ev.stopPropagation(), context(ev, e))}>
+            draggable="true" ondragstart={(ev) => dragStart(ev, e.name)} onclick={(ev) => click(ev, e, i)} ondblclick={() => open(e)} oncontextmenu={(ev) => (ev.stopPropagation(), context(ev, e))}>
             {#snippet ic()}
               {@const I = iconFor(e)}
               <I size={15} />
@@ -260,6 +302,11 @@
         {/each}
       </div>
     {/if}
+    {#if dragging}
+      <div class="drop"><Upload size={26} /><div>Släpp för att ladda upp till <span class="mono">{v?.path}</span></div></div>
+    {/if}
+    </div>
+    </div>
 
     {#if activeTransfers.length}
       <div class="transfers" data-testid="sftp-transfers">
@@ -277,14 +324,12 @@
 
     <div class="status">
       {#if v?.busy}<LoaderCircle size={12} class="spin" />{/if}
+      {#if v?.protocol}<span class="proto" data-testid="sftp-protocol">{v.protocol}</span>{/if}
       <span data-testid="sftp-status">{v?.status ?? s.status}</span>
       <span class="grow"></span>
       {#if v?.connected}<span class="faint">{v.entries.length} objekt{selected.length ? ` · ${selected.length} markerade` : ""}</span>{/if}
     </div>
 
-    {#if dragging}
-      <div class="drop"><Upload size={26} /><div>Släpp för att ladda upp till <span class="mono">{v?.path}</span></div></div>
-    {/if}
   </div>
 {/if}
 
@@ -299,6 +344,33 @@
     flex-direction: column;
     outline: none;
     background: var(--bg);
+  }
+  .panes {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr;
+    min-height: 0;
+  }
+  .panes.split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .remote {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .proto {
+    padding: 0 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-xs);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+  .bar :global(.btn.on) {
+    color: var(--accent);
   }
   .bar {
     display: flex;

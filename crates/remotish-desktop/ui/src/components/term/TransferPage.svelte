@@ -1,8 +1,11 @@
 <script lang="ts">
-  // Filöverföring: TFTP-server (inbyggd server för nätverksutrustning) och
-  // ZMODEM-mottagning (rz/sz) i terminalsessioner.
+  // Filöverföring: anslut med SFTP (sparad server med dess inloggning, eller en adress) eller
+  // FTP/FTPS och skicka/ta emot filer mellan den här datorn och servern (SftpTab), TFTP-server
+  // (inbyggd server för nätverksutrustning) och ZMODEM-mottagning (rz/sz) i terminalsessioner.
   import { onMount, tick } from "svelte";
-  import { ArrowRightLeft, FolderOpen, Play, Square, Server, Trash2, Download, FolderSymlink } from "@lucide/svelte";
+  import { ArrowRightLeft, FolderOpen, Play, Square, Server, Trash2, Download, FolderSymlink, Plug, ShieldCheck } from "@lucide/svelte";
+  import { api } from "../../lib/api";
+  import type { FtpRequest } from "../../lib/api-term";
   import { app } from "../../lib/state.svelte";
   import { term } from "../../lib/term-state.svelte";
   import { termApi, type TftpSettings } from "../../lib/api-term";
@@ -47,6 +50,62 @@
     }
   }
 
+  // ---------- anslut för filöverföring ----------
+  type Proto = "sftp" | FtpRequest["protocol"];
+  let source = $state<"saved" | "manual">(localStorage.getItem("remotish-transfer-source") === "manual" ? "manual" : "saved");
+  let savedQuery = $state("");
+  let savedId = $state("");
+  let proto = $state<Proto>((localStorage.getItem("remotish-transfer-proto") as Proto) || "sftp");
+  let host = $state("");
+  let port = $state<number | null>(null);
+  let user = $state("");
+  let password = $state("");
+  let acceptCert = $state(false);
+  let connecting = $state(false);
+
+  // Sparade servrar som går att öppna med SFTP (SSH-anslutningar och SFTP), med sina inloggningar.
+  const saved = $derived(
+    app
+      .connections()
+      .filter(({ node }) => node.protocol === "Ssh" || node.protocol === "OpenSsh" || node.protocol === "Sftp")
+      .filter(({ node }) => node.rights?.read !== false),
+  );
+  const savedShown = $derived.by(() => {
+    const q = savedQuery.trim().toLowerCase();
+    return (q ? saved.filter(({ node, path }) => `${node.text} ${node.host ?? ""} ${path}`.toLowerCase().includes(q)) : saved).slice(0, 200);
+  });
+  const defaultPort = $derived(proto === "sftp" ? 22 : proto === "ftps-implicit" ? 990 : 21);
+
+  function setSource(x: "saved" | "manual") {
+    source = x;
+    localStorage.setItem("remotish-transfer-source", x);
+  }
+
+  async function connectSaved(id = savedId) {
+    if (!id) return;
+    const req = await app.run(() => api.connect(id, "Sftp"));
+    if (req) app.passwordRequest = req;
+  }
+
+  async function connectManual() {
+    const h = host.trim();
+    if (!h) return;
+    localStorage.setItem("remotish-transfer-proto", proto);
+    connecting = true;
+    try {
+      if (proto === "sftp") {
+        // Som snabbanslutningen: lösenordet frågas efter (och värdnyckeln kontrolleras) som vanligt.
+        const u = user.trim() ? `${user.trim()}@` : "";
+        await app.quickConnect(`sftp://${u}${h.includes(":") && !h.startsWith("[") ? `[${h}]` : h}${port ? `:${port}` : ""}`);
+      } else {
+        await app.run(() => termApi.ftpConnect({ protocol: proto as FtpRequest["protocol"], host: h, port: port || null, username: user.trim(), password, acceptInvalidCert: acceptCert }));
+        password = "";
+      }
+    } finally {
+      connecting = false;
+    }
+  }
+
   async function stop() {
     term.tftp = await termApi.tftpStop();
   }
@@ -57,9 +116,77 @@
     <div class="hicon"><ArrowRightLeft size={20} /></div>
     <div>
       <h1>Filöverföring</h1>
-      <p class="muted">TFTP-server för switchar och routrar, och ZMODEM (rz/sz) direkt i terminalen. SFTP öppnas från en SSH-anslutning i trädet.</p>
+      <p class="muted">Skicka och ta emot filer mellan den här datorn och servrar med SFTP, FTP eller FTPS. Här finns också en TFTP-server för switchar och routrar, och ZMODEM (rz/sz) direkt i terminalen.</p>
     </div>
   </header>
+
+  <section class="card connect" data-testid="transfer-connect">
+    <div class="sec-head">
+      <div class="title"><Plug size={16} /><h2>Anslut för filöverföring</h2></div>
+      <div class="seg" role="radiogroup" aria-label="Server">
+        <button role="radio" aria-checked={source === "saved"} class:on={source === "saved"} onclick={() => setSource("saved")} data-testid="transfer-source-saved">Sparad server</button>
+        <button role="radio" aria-checked={source === "manual"} class:on={source === "manual"} onclick={() => setSource("manual")} data-testid="transfer-source-manual">Ange server</button>
+      </div>
+    </div>
+    {#if source === "saved"}
+      <p class="muted small">SSH- och SFTP-servrar i miljön öppnas med SFTP och sina sparade inloggningar. Dubbelklicka eller välj och klicka på Anslut.</p>
+      <div class="row">
+        <input class="input" placeholder="Sök server…" bind:value={savedQuery} data-testid="transfer-saved-search" />
+        <button class="btn primary" disabled={!savedId} onclick={() => connectSaved()} data-testid="transfer-saved-connect"><Plug size={13} />Anslut</button>
+      </div>
+      <div class="saved" role="listbox" aria-label="Sparade servrar" data-testid="transfer-saved-list">
+        {#each savedShown as r (r.node.id)}
+          <button class="srv" class:on={savedId === r.node.id} role="option" aria-selected={savedId === r.node.id} onclick={() => (savedId = r.node.id)} ondblclick={() => connectSaved(r.node.id)} data-testid="transfer-saved-item" data-id={r.node.id}>
+            <span class="sn">{r.node.text}</span><span class="sp faint">{r.path}</span><span class="sh mono faint">{r.node.username ? `${r.node.username}@` : ""}{r.node.host ?? ""}</span>
+          </button>
+        {:else}
+          <div class="empty">{saved.length ? "Ingen server matchar sökningen." : "Inga SSH- eller SFTP-servrar i miljön."}</div>
+        {/each}
+      </div>
+    {:else}
+      <div class="manual">
+        <div class="field">
+          <label for="xfer-proto">Protokoll</label>
+          <select id="xfer-proto" class="input" bind:value={proto} data-testid="transfer-proto">
+            <option value="sftp">SFTP (SSH)</option>
+            <option value="ftp">FTP</option>
+            <option value="ftps">FTPS (explicit TLS)</option>
+            <option value="ftps-implicit">FTPS (implicit TLS)</option>
+          </select>
+        </div>
+        <div class="field grow">
+          <label for="xfer-host">Server</label>
+          <input id="xfer-host" class="input mono" placeholder="server.example.se" bind:value={host} onkeydown={(e) => e.key === "Enter" && connectManual()} data-testid="transfer-host" />
+        </div>
+        <div class="field port">
+          <label for="xfer-port">Port</label>
+          <input id="xfer-port" class="input mono" type="number" min="1" max="65535" placeholder={String(defaultPort)} bind:value={port} data-testid="transfer-port" />
+        </div>
+        <div class="field">
+          <label for="xfer-user">Användare</label>
+          <input id="xfer-user" class="input" placeholder={proto === "sftp" ? "" : "anonymous"} bind:value={user} autocomplete="off" data-testid="transfer-user" />
+        </div>
+        {#if proto !== "sftp"}
+          <div class="field">
+            <label for="xfer-pass">Lösenord</label>
+            <input id="xfer-pass" class="input" type="password" bind:value={password} autocomplete="off" onkeydown={(e) => e.key === "Enter" && connectManual()} data-testid="transfer-password" />
+          </div>
+        {/if}
+      </div>
+      <div class="row between">
+        <div>
+          {#if proto === "ftp"}
+            <span class="warn small">FTP skickar lösenord och filer okrypterat. Använd FTPS eller SFTP när servern klarar det.</span>
+          {:else if proto !== "sftp"}
+            <label class="check"><input type="checkbox" bind:checked={acceptCert} data-testid="transfer-accept-cert" /><ShieldCheck size={13} />Godta serverns certifikat även om Windows inte litar på det (självsignerat)</label>
+          {:else}
+            <span class="muted small">Lösenordet frågas efter vid anslutningen, och serverns värdnyckel kontrolleras som vanligt.</span>
+          {/if}
+        </div>
+        <button class="btn primary" disabled={!host.trim() || connecting} onclick={connectManual} data-testid="transfer-connect-btn"><Plug size={13} />Anslut</button>
+      </div>
+    {/if}
+  </section>
 
   <div class="grid">
     <section class="card">
@@ -164,6 +291,81 @@
     margin: 0;
     font-size: var(--text-md);
     font-weight: 600;
+  }
+  .connect {
+    margin-bottom: 16px;
+  }
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-sunken);
+  }
+  .seg button {
+    height: 26px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: calc(var(--radius-sm) - 2px);
+    background: none;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    cursor: pointer;
+  }
+  .seg button.on {
+    background: var(--surface-active);
+    color: var(--text);
+  }
+  .saved {
+    display: flex;
+    flex-direction: column;
+    max-height: 260px;
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-sunken);
+  }
+  .srv {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+    align-items: center;
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    text-align: left;
+    font-size: var(--text-sm);
+    cursor: pointer;
+  }
+  .srv:hover {
+    background: var(--surface-hover);
+  }
+  .srv.on {
+    background: var(--accent-soft);
+  }
+  .srv span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .manual {
+    display: grid;
+    grid-template-columns: 210px minmax(160px, 1fr) 90px 150px 150px;
+    gap: 10px;
+    align-items: end;
+  }
+  .manual .field {
+    min-width: 0;
+  }
+  .between {
+    justify-content: space-between;
+    align-items: center;
+  }
+  .warn {
+    color: var(--warning);
   }
   .grid {
     display: grid;

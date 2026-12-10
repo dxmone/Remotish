@@ -24,6 +24,8 @@ serialport = "4.10.1"
 socket2 = { version = "0.6.5", features = ["all"] }
 # Inbyggd Kerberos-klient (GSSAPI utanför domänen, med KDC-adress) och NTLM-servern i testerna.
 sspi = { version = "0.23.0", default-features = false }
+# FTP och FTPS (explicit och implicit TLS) i filöverföringen; TLS via Windows (SChannel).
+suppaftp = { version = "13", features = ["native-tls", "deprecated"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }

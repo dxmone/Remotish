@@ -4309,6 +4309,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "lazy-regex"
+version = "3.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0a2cce8a22920a29fdcc8c9170aa5d29edd9fbcf8bea856e24c2cb1c2419f67"
+dependencies = [
+ "lazy-regex-proc_macros",
+ "once_cell",
+ "regex",
+]
+
+[[package]]
+name = "lazy-regex-proc_macros"
+version = "3.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f1e4b1f1d8c71edb4ff2b2150ec4606445fd2ddf67ddc097655daf59286baa6"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "regex",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6882,7 +6905,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "remotish-app"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "eframe",
@@ -6908,7 +6931,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-core"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -6921,7 +6944,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-desktop"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "clipboard-win",
@@ -6954,7 +6977,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-import"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "remotish-core",
  "serde",
@@ -6965,7 +6988,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-pyscript"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "encoding_rs",
@@ -6993,7 +7016,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-session"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "blowfish",
  "cryptoki",
@@ -7015,6 +7038,7 @@ dependencies = [
  "serialport",
  "socket2",
  "sspi",
+ "suppaftp",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -7023,7 +7047,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-store-local"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "remotish-core",
  "rusqlite",
@@ -7033,7 +7057,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-store-rocket-file"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -7050,7 +7074,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-store-rocket-sql"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -7067,7 +7091,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-sync"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "keepass",
  "ldap3",
@@ -7079,7 +7103,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-term"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "chrono",
  "egui",
@@ -7089,7 +7113,7 @@ dependencies = [
 
 [[package]]
 name = "remotish-transfer"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "sha2 0.11.1",
  "tempfile",
@@ -8981,6 +9005,19 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
+
+[[package]]
+name = "suppaftp"
+version = "13.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e378a4b12a2879eb3949d64f529ca1e6039cfe9d965d0015b2f647f18843e24"
+dependencies = [
+ "jiff 1.0.2",
+ "lazy-regex",
+ "log",
+ "native-tls",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "swift-rs"

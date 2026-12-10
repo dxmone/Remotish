@@ -537,6 +537,7 @@ pub fn parse_quick_connect(input: &str) -> Option<ConnectionSettings> {
         Some((scheme, rest)) => {
             s.protocol = match scheme.to_ascii_lowercase().as_str() {
                 "ssh" => Protocol::Ssh,
+                "sftp" => Protocol::Sftp,
                 "telnet" => Protocol::Telnet,
                 "rdp" => Protocol::Rdp,
                 "vnc" => Protocol::Vnc,

@@ -105,6 +105,27 @@ export interface SftpView {
   busy: boolean;
   connected: boolean;
   transfers: SftpTransfer[];
+  /** "SFTP", "FTP" eller "FTPS". */
+  protocol: string;
+}
+
+/** En mapp på den här datorn (den lokala panelen i filöverföringen). */
+export interface LocalListing {
+  path: string;
+  parent: string | null;
+  entries: SftpEntry[];
+  roots: string[];
+}
+
+export interface FtpRequest {
+  /** "ftp", "ftps" (explicit TLS) eller "ftps-implicit". */
+  protocol: "ftp" | "ftps" | "ftps-implicit";
+  host: string;
+  port: number | null;
+  username: string;
+  password: string;
+  acceptInvalidCert: boolean;
+  path?: string | null;
 }
 
 export interface TftpSettings {
@@ -191,6 +212,9 @@ export const termApi = {
 
   sftp: (id: number) => invoke<SftpView>("sftp_view", { id }),
   sftpNavigate: (id: number, path: string) => invoke<void>("sftp_navigate", { id, path }),
+  ftpConnect: (request: FtpRequest) => invoke<number>("ftp_connect", { request }),
+  localList: (path: string | null) => invoke<LocalListing>("local_list", { path }),
+  localMkdir: (dir: string, name: string) => invoke<string>("local_mkdir", { dir, name }),
   sftpUp: (id: number) => invoke<void>("sftp_up", { id }),
   sftpMkdir: (id: number, name: string) => invoke<void>("sftp_mkdir", { id, name }),
   sftpRename: (id: number, from: string, to: string) => invoke<void>("sftp_rename", { id, from, to }),

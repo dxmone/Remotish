@@ -51,7 +51,13 @@ respektive ägare. Remotish är ett fristående projekt utan koppling till dessa
 - Installationsprogrammet (`*-setup.exe`) frågar om Remotish ska installeras för alla användare på datorn eller bara för den som installerar.
 - Den valfria sidan **Delad miljö** anger en delad databas, med server (t.ex. `sql01\INST`) och databas. Remotish öppnar den första gången någon startar programmet på datorn, med var och ens Windows-inloggning. Om servern inte svarar inom 5 sekunder, eller om behörighet saknas, startar Remotish med den lokala miljön.
 - Valet sparas en gång i `shared-environment.ini`: i `%ProgramData%\Remotish` vid installation för hela datorn och annars i `%APPDATA%\Remotish`. Uppdateringar skriver aldrig över filen.
-- MSI-paketet har ingen sådan sida. Där kan filen skapas för hand:
+- MSI-paketet installerar alltid för hela datorn och har samma sida. Vid en tyst installation anges valet som egenskaper:
+
+  ```
+  msiexec /i Remotish_x64_en-US.msi /qn SHAREDSERVER=sql01\INST SHAREDDATABASE=Miljö SHAREDTRUST=1
+  ```
+
+- Filen kan också skapas för hand:
 
   ```ini
   [SharedEnvironment]
