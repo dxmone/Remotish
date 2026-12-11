@@ -93,6 +93,12 @@ pub fn find(user_dir: &Path) -> Option<SharedEnvironment> {
         .find_map(|d| std::fs::read(d.join(FILE_NAME)).ok().and_then(|b| parse(&decode(&b))))
 }
 
+/// Har frågan ställts vid en installation? Filen finns (hos användaren eller för datorn), också när
+/// den saknar server och databas (frågan besvarades utan databas).
+pub fn asked(user_dir: &Path) -> bool {
+    [Some(user_dir.to_path_buf()), machine_dir()].into_iter().flatten().any(|d| d.join(FILE_NAME).is_file())
+}
+
 /// Filen kan vara UTF-8, UTF-16 (med BOM) eller ANSI (WriteINIStr skapar den i systemets
 /// teckentabell; åäö tolkas då som Latin-1/Windows-1252).
 fn decode(b: &[u8]) -> String {
@@ -130,6 +136,14 @@ mod tests {
         // Datorns katalog via REMOTISH_MACHINE_DIR påverkar andra tester; här prövas bara användarens.
         std::fs::write(user.join(FILE_NAME), "[SharedEnvironment]\nServer=u\nDatabase=d\n").unwrap();
         assert_eq!(find(&user).unwrap().server, "u");
+        assert!(asked(&user));
+        // Frågan besvarad utan databas: ingen delad miljö, men frågan räknas som ställd.
+        std::fs::write(user.join(FILE_NAME), "[SharedEnvironment]
+Server=
+Database=
+").unwrap();
+        assert_ne!(find(&user).map(|e| e.server), Some("u".to_string()));
+        assert!(asked(&user));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

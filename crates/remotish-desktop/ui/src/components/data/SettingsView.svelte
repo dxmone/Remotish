@@ -116,6 +116,17 @@
       </div>
     </section>
 
+    <section class="card" data-testid="settings-keys">
+      <h2>Kortkommandon</h2>
+      <div class="row">
+        <div class="lbl">
+          <div class="name">Ctrl+K öppnar sökningen även i fjärrskrivbord</div>
+          <div class="desc">Gäller RDP och VNC i flik. Av: Ctrl+K skickas till fjärrdatorn när fjärrskrivbordet har tangentbordet.</div>
+        </div>
+        <input type="checkbox" checked={app.paletteInRemote} onchange={(e) => app.setPaletteInRemote(e.currentTarget.checked)} data-testid="pref-palette-in-remote" />
+      </div>
+    </section>
+
     <section class="card" data-testid="settings-terminal">
       <h2>Terminal <span class="desc">(globala inställningar)</span></h2>
       <div class="row">

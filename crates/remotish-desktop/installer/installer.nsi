@@ -416,7 +416,7 @@ FunctionEnd
 
 ; --- Remotish: delad miljo (valfri sida) -------------------------------------------------
 ; Tillagt i Tauris mall (tauri-cli 2.12.6, installer.nsi). Texterna och skrivningen av filen
-; finns i installer/hooks.nsh. Sidan visas bara vid en interaktiv installation och bara om
+; finns i installer/hooks.nsh. Sidan visas vid en interaktiv installation (och passivt med /ASKSHARED) och bara om
 ; shared-environment.ini inte redan finns (ProgramData for hela datorn, annars AppData).
 Var SharedEnvServer
 Var SharedEnvDatabase
@@ -424,6 +424,8 @@ Var SharedEnvTrust
 Var SharedEnvServerCtl
 Var SharedEnvDatabaseCtl
 Var SharedEnvTrustCtl
+Var SharedEnvAsk
+Var SharedEnvShown
 
 ; $R9 = katalogen for shared-environment.ini enligt det valda installationslaget.
 Function SharedEnvDir
@@ -439,14 +441,20 @@ Function SharedEnvDir
 FunctionEnd
 
 Function SharedEnvPage
+  ; Passivt lage (/P, t.ex. uppdatering inifran Remotish) hoppar over sidan, utom med
+  ; /ASKSHARED: Remotish skickar det nar fragan aldrig har besvarats pa datorn.
+  ${If} $UpdateMode = 1
+    Abort
+  ${EndIf}
   ${If} $PassiveMode = 1
-  ${OrIf} $UpdateMode = 1
+  ${AndIf} $SharedEnvAsk <> 1
     Abort
   ${EndIf}
   Call SharedEnvDir
   ${If} ${FileExists} "$R9\shared-environment.ini"
     Abort
   ${EndIf}
+  StrCpy $SharedEnvShown 1
   !insertmacro MUI_HEADER_TEXT "${SHAREDENV_TITLE}" "${SHAREDENV_SUBTITLE}"
   nsDialogs::Create 1018
   Pop $0
@@ -596,6 +604,11 @@ Function .onInit
   ${GetOptions} $CMDLINE "/UPDATE" $UpdateMode
   ${IfNot} ${Errors}
     StrCpy $UpdateMode 1
+  ${EndIf}
+
+  ${GetOptions} $CMDLINE "/ASKSHARED" $SharedEnvAsk
+  ${IfNot} ${Errors}
+    StrCpy $SharedEnvAsk 1
   ${EndIf}
 
   !if "${DISPLAYLANGUAGESELECTOR}" == "true"

@@ -97,6 +97,11 @@
       toggleFullscreen();
     } else if (e.ctrlKey && e.shiftKey && e.code === "KeyV") {
       typeClipboard();
+    } else if (app.paletteInRemote && e.code === "KeyK" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      // Sökningen i stället för Ctrl+K på fjärrdatorn (inställning). Ctrl har inte skickats än:
+      // modifierare skickas först med nästa tangent.
+      keys.releaseAll();
+      app.paletteOpen = true;
     } else if (!keys.keydown(e)) return;
     e.preventDefault();
     e.stopPropagation();

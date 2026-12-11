@@ -40,6 +40,10 @@ class AppState {
   paletteOpen = $state(false);
   theme = $state<"dark" | "light">((localStorage.getItem("remotish-theme") as "dark" | "light") ?? "dark");
   toasts = $state<Toast[]>([]);
+  /** Senast öppnade anslutningar (id, senaste först), sparas på datorn. Visas på startsidan. */
+  recent = $state<string[]>(readRecent());
+  /** Ctrl+K öppnar sökningen även när ett fjärrskrivbord har tangentbordet. */
+  paletteInRemote = $state(localStorage.getItem("remotish-palette-in-remote") !== "0");
   private toastSeq = 0;
 
   /** Markerat objekt; att sätta det markerar bara det objektet. */
@@ -178,6 +182,7 @@ class AppState {
     if (sessionWindowId !== null && s.id !== sessionWindowId) return;
     const isNew = !this.sessions[s.id];
     this.sessions[s.id] = s;
+    if (isNew && s.connection) this.rememberRecent(s.connection);
     if (sessionWindowId === null && s.window) {
       // Sessionen visas i ett eget fönster: ingen flik i huvudfönstret (en redan öppnad tas bort).
       const i = this.tabs.findIndex((t) => t.session === s.id);
@@ -216,6 +221,16 @@ class AppState {
     this.theme = t;
     localStorage.setItem("remotish-theme", t);
     document.documentElement.dataset.theme = t;
+  }
+
+  rememberRecent(id: string) {
+    this.recent = [id, ...this.recent.filter((x) => x !== id)].slice(0, RECENT_MAX);
+    localStorage.setItem("remotish-recent", JSON.stringify(this.recent));
+  }
+
+  setPaletteInRemote(on: boolean) {
+    this.paletteInRemote = on;
+    localStorage.setItem("remotish-palette-in-remote", on ? "1" : "0");
   }
 
   toast(text: string, tone: Toast["tone"] = "info") {
@@ -292,6 +307,17 @@ class AppState {
       this.connections(n.children, n.kind.startsWith("folder") ? [...path, n.text] : path, out);
     }
     return out;
+  }
+}
+
+const RECENT_MAX = 12;
+
+function readRecent(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem("remotish-recent") ?? "[]");
+    return Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, RECENT_MAX) : [];
+  } catch {
+    return [];
   }
 }
 

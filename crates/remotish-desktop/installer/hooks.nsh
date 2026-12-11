@@ -4,7 +4,10 @@
 ; sidan tillagd) frågar efter en databas som Remotish öppnar första gången någon startar
 ; programmet på datorn. Den sparas i shared-environment.ini, i ProgramData\Remotish vid en
 ; installation för hela datorn och annars i AppData\Remotish. Finns filen redan visas sidan
-; inte och filen skrivs inte över (inte heller vid uppdatering). Se src/shared_env.rs.
+; inte och filen skrivs inte över (inte heller vid uppdatering). Lämnas fälten tomma skrivs filen
+; med bara Skipped=1, så att frågan bara ställs en gång. Uppdateringar inifrån Remotish kör
+; installern passivt (/P) och visar sidan bara med /ASKSHARED, som Remotish skickar när ingen fil
+; finns (src/updater.rs). Se src/shared_env.rs.
 
 !include nsDialogs.nsh
 
@@ -31,6 +34,14 @@
       ${Else}
         WriteINIStr "$R9\shared-environment.ini" "SharedEnvironment" "TrustServerCertificate" "0"
       ${EndIf}
+    ${EndIf}
+  ${ElseIf} $SharedEnvShown = 1
+    ; Frågan besvarades utan databas: filen med Skipped=1 (utan server och databas) visar att den har ställts,
+    ; så att den inte kommer igen vid uppdateringar. Remotish ignorerar filen.
+    Call SharedEnvDir
+    ${IfNot} ${FileExists} "$R9\shared-environment.ini"
+      CreateDirectory "$R9"
+      WriteINIStr "$R9\shared-environment.ini" "SharedEnvironment" "Skipped" "1"
     ${EndIf}
   ${EndIf}
 !macroend

@@ -1,12 +1,18 @@
 <script lang="ts">
-  // Startsidan: snabbanslutning, genvägar och de senaste/vanligaste anslutningarna.
+  // Startsidan: snabbanslutning, genvägar, de senast öppnade anslutningarna (på den här datorn) och
+  // favoriterna.
   import { Zap, TerminalSquare, Monitor, Usb, FolderInput, Command } from "@lucide/svelte";
   import NodeIcon from "./NodeIcon.svelte";
   import { app } from "../lib/state.svelte";
   import { data } from "../lib/data.svelte";
 
   let address = $state("");
-  const connections = $derived(app.connections().slice(0, 12));
+  const all = $derived(app.connections());
+  const recent = $derived.by(() => {
+    const byId = new Map(all.filter((c) => c.node.kind === "connection").map((c) => [c.node.id, c]));
+    return app.recent.map((id) => byId.get(id)).filter((c) => c !== undefined);
+  });
+  const favorites = $derived(all.filter((c) => c.node.kind === "favorite"));
 
   function go(e: Event) {
     e.preventDefault();
@@ -33,21 +39,36 @@
     </div>
   </section>
 
-  {#if connections.length}
+{#snippet cards(list: typeof all, testid: string)}
+    <div class="grid" data-testid={testid}>
+      {#each list as c (c.node.id)}
+        <button class="card" ondblclick={() => app.connect(c.node.id)} onclick={() => (app.selected = c.node.id)} title={c.path ? `${c.path}
+Dubbelklicka för att ansluta` : "Dubbelklicka för att ansluta"}>
+          <div class="card-icon"><NodeIcon kind={c.node.kind} protocol={c.node.protocol} size={20} /></div>
+          <div class="card-text">
+            <div class="card-name">{c.node.text}</div>
+            <div class="card-sub mono">{c.node.username ? `${c.node.username}@` : ""}{c.node.host ?? c.node.protocol ?? ""}</div>
+          </div>
+        </button>
+      {/each}
+    </div>
+  {/snippet}
+
+  {#if all.length}
     <section>
-      <h2>Anslutningar</h2>
-      <div class="grid">
-        {#each connections as c (c.node.id)}
-          <button class="card" ondblclick={() => app.connect(c.node.id)} onclick={() => (app.selected = c.node.id)} title="Dubbelklicka för att ansluta">
-            <div class="card-icon"><NodeIcon kind={c.node.kind} protocol={c.node.protocol} size={20} /></div>
-            <div class="card-text">
-              <div class="card-name">{c.node.text}</div>
-              <div class="card-sub mono">{c.node.username ? `${c.node.username}@` : ""}{c.node.host ?? c.node.protocol ?? ""}</div>
-            </div>
-          </button>
-        {/each}
-      </div>
+      <h2>Senast anslutna</h2>
+      {#if recent.length}
+        {@render cards(recent, "home-recent")}
+      {:else}
+        <p class="muted" data-testid="home-recent-empty">Anslutningar du öppnar visas här.</p>
+      {/if}
     </section>
+    {#if favorites.length}
+      <section>
+        <h2>Favoriter</h2>
+        {@render cards(favorites, "home-favorites")}
+      </section>
+    {/if}
   {:else}
     <section class="empty">
       <div class="empty-icons"><Monitor size={22} /><TerminalSquare size={22} /><Usb size={22} /></div>

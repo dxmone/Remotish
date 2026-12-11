@@ -254,6 +254,13 @@
                         <IniFile Id="SharedEnvTrust" Action="addLine" Directory="RemotishProgramData" Name="shared-environment.ini" Section="SharedEnvironment" Key="TrustServerCertificate" Value="[SHAREDTRUST]" />
                         <RegistryValue Root="HKLM" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="SharedEnvironment" Type="integer" Value="1" KeyPath="yes" />
                     </Component>
+                    <!-- Sidan visades men lämnades tom: filen med Skipped=1 visar att frågan har ställts,
+                         så att den inte kommer igen (inte heller vid uppdateringar inifrån Remotish). -->
+                    <Component Id="SharedEnvironmentSkipped" Guid="FDB73E97-D095-4622-95E9-A0792ADD6850" Permanent="yes">
+                        <Condition>UILevel = 5 AND NOT Installed AND NOT SHAREDENVEXISTS AND NOT (SHAREDSERVER AND SHAREDDATABASE)</Condition>
+                        <IniFile Id="SharedEnvSkipped" Action="addLine" Directory="RemotishProgramData" Name="shared-environment.ini" Section="SharedEnvironment" Key="Skipped" Value="1" />
+                        <RegistryValue Root="HKLM" Key="Software\\{{manufacturer}}\\{{product_name}}" Name="SharedEnvironmentSkipped" Type="integer" Value="1" KeyPath="yes" />
+                    </Component>
                 </Directory>
             </Directory>
         </DirectoryRef>
@@ -294,6 +301,7 @@
 
             <ComponentRef Id="RegistryEntries"/>
             <ComponentRef Id="SharedEnvironment"/>
+            <ComponentRef Id="SharedEnvironmentSkipped"/>
 
             {{#each resource_file_ids as |resource_file_id| ~}}
                 <ComponentRef Id="{{ resource_file_id }}"/>

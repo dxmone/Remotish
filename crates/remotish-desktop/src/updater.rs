@@ -457,7 +457,8 @@ pub fn update_postpone() {
 }
 
 /// Startar det nedladdade installationsprogrammet (passivt, startar Remotish igen efteråt) och
-/// stänger appen så att filerna kan ersättas.
+/// stänger appen så att filerna kan ersättas. Har frågan om delad miljö aldrig besvarats på datorn
+/// (ingen `shared-environment.ini`) visar installern den sidan även i passivt läge.
 #[tauri::command]
 pub fn update_install(app: AppHandle) -> R<()> {
     if portable() {
@@ -469,7 +470,7 @@ pub fn update_install(app: AppHandle) -> R<()> {
     verify(&path, avail.size, sha.as_deref())?;
     // Via skalet (start), så att Windows kan fråga om administratörsbehörighet när det behövs.
     let mut cmd = std::process::Command::new("cmd");
-    cmd.arg("/C").arg("start").arg("").arg(&path).args(["/P", "/R"]);
+    cmd.arg("/C").arg("start").arg("").arg(&path).args(installer_args(crate::shared_env::asked(&crate::controller::data_dir())));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -480,9 +481,25 @@ pub fn update_install(app: AppHandle) -> R<()> {
     Ok(())
 }
 
+/// Flaggor till installern: passiv (`/P`), starta Remotish efteråt (`/R`) och, om frågan om delad
+/// miljö inte har ställts, `/ASKSHARED` (installer/installer.nsi).
+fn installer_args(shared_env_asked: bool) -> Vec<&'static str> {
+    let mut a = vec!["/P", "/R"];
+    if !shared_env_asked {
+        a.push("/ASKSHARED");
+    }
+    a
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_installer_asks_for_the_shared_environment_until_it_has_been_answered() {
+        assert_eq!(installer_args(false), ["/P", "/R", "/ASKSHARED"]);
+        assert_eq!(installer_args(true), ["/P", "/R"]);
+    }
 
     #[test]
     fn versions_and_assets() {
