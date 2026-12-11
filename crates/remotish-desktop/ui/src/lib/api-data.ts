@@ -859,6 +859,8 @@ export interface UpdateState {
   portable: boolean;
   /** Installerat för hela datorn utan skrivrätt: uppdateringen kräver administratör. */
   managed: boolean;
+  /** Användaren kan installera: installerat för bara användaren, eller lokal administratör (UAC). */
+  canInstall: boolean;
   checking: boolean;
   downloading: boolean;
   received: number;

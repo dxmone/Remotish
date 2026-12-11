@@ -52,7 +52,8 @@ const rect = (app, sel) => app.eval(`(() => { const r = document.querySelector($
 const visiblePanes = (app) => app.eval(`[...document.querySelectorAll("[data-testid=pane]:not(.hidden)")].map(p => p.dataset.key)`);
 
 async function menu(app, target, item) {
-  await app.contextmenu(target);
+  // Terminalens snabbmeny är kort; hela menyn (Skift+högerklick) har resten.
+  await app.contextmenu(target, String(target).includes("data-testid=terminal]") ? { full: true } : undefined);
   await app.click(`[data-testid=${item}]`);
 }
 
@@ -220,7 +221,7 @@ test("Klona session: flikens och terminalens snabbmeny öppnar en ny flik med sa
 
     // Terminalens snabbmeny ("Fler åtgärder") har också Klona session.
     await app.click(tab(a));
-    await app.contextmenu(`${E}[data-testid=terminal][data-session="${a}"]`);
+    await app.contextmenu(`${E}[data-testid=terminal][data-session="${a}"]`, { full: true });
     await app.click("[data-testid=menu-clone-terminal]");
     await app.waitFor(`${sessionsJs}.then(l => l.filter(s => s.title === "Original" && s.connected).length === 3)`, 20000, "tre sessioner");
   });

@@ -36,7 +36,7 @@ uuid = { version = "1.29.3", features = ["serde"] }
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5.4.3"
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_NetworkManagement_WNet", "Win32_System_RemoteDesktop", "Win32_System_Shutdown", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_NetworkManagement_WNet", "Win32_System_RemoteDesktop", "Win32_System_Shutdown", "Win32_Graphics_Gdi", "Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Security", "Win32_System_Threading"] }
 
 [features]
 # Bädda in den byggda webbvyn (ui/dist). Utan funktionen laddas Vites utvecklingsserver.

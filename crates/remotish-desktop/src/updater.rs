@@ -61,6 +61,9 @@ pub struct UpdateState {
     pub portable: bool,
     /// Installerat för hela datorn utan skrivrätt (se [`managed`]).
     pub managed: bool,
+    /// Användaren kan installera uppdateringen: installerat för bara användaren, eller för hela
+    /// datorn och användaren är lokal administratör (Windows frågar då via UAC).
+    pub can_install: bool,
     pub checking: bool,
     pub downloading: bool,
     /// Nedladdat hittills (byte), medan `downloading`.
@@ -114,10 +117,14 @@ fn portable() -> bool {
 }
 
 /// Installerat för hela datorn (t.ex. Program Files på en RDS-värd): användaren kan inte skriva i
-/// programkatalogen. Då laddas inget ner automatiskt; "Installera nu" kräver administratör (UAC).
+/// programkatalogen. Uppdateringen kräver då administratör (se [`can_install`]).
+/// `REMOTISH_UPDATE_MANAGED=0|1` ersätter kontrollen i testerna.
 fn managed() -> bool {
     static MANAGED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *MANAGED.get_or_init(|| {
+        if let Some(v) = std::env::var_os("REMOTISH_UPDATE_MANAGED") {
+            return v == "1";
+        }
         let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) else { return false };
         let probe = dir.join(format!(".remotish-write-{}", std::process::id()));
         match std::fs::File::create(&probe) {
@@ -130,6 +137,62 @@ fn managed() -> bool {
     })
 }
 
+const NEEDS_ADMIN: &str = "Remotish är installerat för alla användare på datorn, så uppdateringen måste installeras av en lokal administratör.";
+
+/// Får användaren installera? En installation för hela datorn kräver lokal administratör; utan
+/// den söks, laddas ner och visas inga uppdateringar automatiskt.
+fn can_install() -> bool {
+    !portable() && (!managed() || is_admin())
+}
+
+/// Är användaren lokal administratör? Med UAC kör appen med en begränsad token även för
+/// administratörer, så det avgörs av tokenens höjningstyp: "full" eller "begränsad" betyder en
+/// administratör (UAC-dialogen kan höja), annars avgör medlemskapet i Administratörer.
+/// `REMOTISH_UPDATE_ADMIN=0|1` ersätter kontrollen i testerna.
+pub fn is_admin() -> bool {
+    if let Some(v) = std::env::var_os("REMOTISH_UPDATE_ADMIN") {
+        return v == "1";
+    }
+    static ADMIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ADMIN.get_or_init(admin_token)
+}
+
+#[cfg(windows)]
+fn admin_token() -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Security::{
+        CheckTokenMembership, CreateWellKnownSid, GetTokenInformation, TokenElevationType, TokenElevationTypeFull, TokenElevationTypeLimited, WinBuiltinAdministratorsSid,
+        SECURITY_MAX_SID_SIZE, TOKEN_QUERY,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    // SAFETY: Win32-anrop med lokala buffertar av rätt storlek; tokenhandtaget stängs.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) != 0 {
+            let mut kind = 0i32;
+            let mut len = 0u32;
+            let ok = GetTokenInformation(token, TokenElevationType, (&mut kind as *mut i32).cast(), std::mem::size_of::<i32>() as u32, &mut len) != 0;
+            CloseHandle(token);
+            if ok && (kind == TokenElevationTypeFull || kind == TokenElevationTypeLimited) {
+                return true;
+            }
+        }
+        // Ingen delad token (UAC av, eller ingen administratör): medlemskapet i den egna tokenen.
+        let mut sid = [0u8; SECURITY_MAX_SID_SIZE as usize];
+        let mut size = sid.len() as u32;
+        if CreateWellKnownSid(WinBuiltinAdministratorsSid, std::ptr::null_mut(), sid.as_mut_ptr().cast(), &mut size) == 0 {
+            return false;
+        }
+        let mut member = 0;
+        CheckTokenMembership(std::ptr::null_mut(), sid.as_mut_ptr().cast(), &mut member) != 0 && member != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn admin_token() -> bool {
+    false
+}
+
 fn state() -> UpdateState {
     let auto = load_prefs().auto;
     with(|i| UpdateState {
@@ -137,6 +200,7 @@ fn state() -> UpdateState {
         auto,
         portable: portable(),
         managed: managed(),
+        can_install: can_install(),
         checking: i.checking,
         downloading: i.downloading,
         received: i.received,
@@ -389,7 +453,7 @@ fn download(app: &AppHandle) -> R<()> {
 /// Automatisk uppdatering: söker, laddar ner och frågar (en gång per version och start).
 fn auto_round(app: &AppHandle) {
     with(|i| i.last_auto = Some(Instant::now()));
-    if portable() || managed() || with(|i| i.checking || i.downloading) {
+    if !can_install() || with(|i| i.checking || i.downloading) {
         return;
     }
     if check(app).unwrap_or(false) && download(app).is_ok() {
@@ -429,7 +493,7 @@ pub fn update_state() -> UpdateState {
 #[tauri::command]
 pub async fn update_set_auto(app: AppHandle, auto: bool) -> R<UpdateState> {
     save_prefs(&Prefs { auto })?;
-    if auto && !portable() && !managed() {
+    if auto && can_install() {
         let a = app.clone();
         tauri::async_runtime::spawn_blocking(move || auto_round(&a));
     }
@@ -445,6 +509,9 @@ pub async fn update_check(app: AppHandle) -> R<UpdateState> {
 
 #[tauri::command]
 pub async fn update_download(app: AppHandle) -> R<UpdateState> {
+    if !portable() && !can_install() {
+        return Err(NEEDS_ADMIN.into());
+    }
     let a = app.clone();
     tauri::async_runtime::spawn_blocking(move || download(&a)).await.map_err(|e| e.to_string())??;
     Ok(state())
@@ -463,6 +530,9 @@ pub fn update_postpone() {
 pub fn update_install(app: AppHandle) -> R<()> {
     if portable() {
         return Err("Den portabla versionen uppdateras genom att packa upp den nya versionen.".into());
+    }
+    if !can_install() {
+        return Err(NEEDS_ADMIN.into());
     }
     let (avail, sha) = with(|i| (i.available.clone(), i.sha256.clone()));
     let avail = avail.filter(|a| a.downloaded).ok_or("Ingen nedladdad uppdatering.")?;
@@ -494,6 +564,12 @@ fn installer_args(shared_env_asked: bool) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_process_can_tell_whether_the_user_is_an_administrator() {
+        // Kontrollen ska inte krascha; resultatet beror på kontot som kör testerna.
+        eprintln!("lokal administratör: {}", admin_token());
+    }
 
     #[test]
     fn the_installer_asks_for_the_shared_environment_until_it_has_been_answered() {

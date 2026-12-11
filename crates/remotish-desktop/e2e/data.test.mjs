@@ -736,6 +736,66 @@ test("uppdateringar: automatisk sökning och nedladdning frågar Installera nu/S
   }
 });
 
+test("uppdateringar för hela datorn: bara en lokal administratör får dem nedladdade och frågan om installation", async (t) => {
+  // REMOTISH_UPDATE_MANAGED=1: installerat för alla användare; REMOTISH_UPDATE_ADMIN styr om användaren är administratör.
+  const payload = Buffer.from("MZ" + "remotish-managed-test".repeat(2000));
+  const sha = createHash("sha256").update(payload).digest("hex");
+  const hits = [];
+  const srv = http.createServer((req, res) => {
+    hits.push(req.url);
+    const port = srv.address().port;
+    if (req.url === "/latest") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({
+        tag_name: "v99.0.0", body: "", html_url: `http://127.0.0.1:${port}/page`, draft: false, prerelease: false,
+        assets: [{ name: "Remotish_99.0.0_x64-setup.exe", browser_download_url: `http://127.0.0.1:${port}/setup`, size: payload.length, digest: `sha256:${sha}` }],
+      }));
+    } else if (req.url === "/setup") {
+      res.end(payload);
+    } else {
+      res.statusCode = 404;
+      res.end();
+    }
+  });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${srv.address().port}/latest`;
+  const managedText = `document.querySelector("[data-testid=update-managed]")?.textContent ?? ""`;
+  try {
+    // Ingen administratör: automatisk uppdatering går inte att slå på och inget laddas ner eller frågas.
+    await withApp(t, { env: { REMOTISH_UPDATE_URL: url, REMOTISH_UPDATE_MANAGED: "1", REMOTISH_UPDATE_ADMIN: "0" } }, async (app) => {
+      await app.click(`button[aria-label="Inställningar"]`);
+      await app.waitForElement("[data-testid=update-auto]");
+      assert.equal(await app.eval(`document.querySelector("[data-testid=update-auto]").disabled`), true, "kryssrutan är avstängd");
+      assert.match(await app.eval(managedText), /uppdateras av en lokal administratör/);
+      const s = await app.invoke("update_set_auto", { auto: true });
+      assert.equal(s.canInstall, false);
+      await sleep(1500);
+      assert.equal(await app.eval(`!!document.querySelector("[data-testid=update-prompt]")`), false, "ingen fråga");
+      assert.ok(!hits.includes("/setup"), "ingen nedladdning");
+      // Manuell sökning visar den nya versionen men inga knappar för nedladdning eller installation.
+      await app.click("[data-testid=update-check]");
+      await app.waitFor(`document.querySelector("[data-testid=update-status]")?.textContent.includes("99.0.0")`);
+      assert.equal(await app.eval(`!!document.querySelector("[data-testid=update-download], [data-testid=update-install]")`), false);
+      const err = await app.eval(`window.__TAURI_INTERNALS__.invoke("update_download").then(() => "", (e) => String(e))`);
+      assert.match(err, /lokal administratör/);
+      assert.ok(!hits.includes("/setup"), "ingen nedladdning");
+    });
+
+    // Lokal administratör: som en installation för bara användaren, men Windows frågar om behörighet.
+    await withApp(t, { env: { REMOTISH_UPDATE_URL: url, REMOTISH_UPDATE_MANAGED: "1", REMOTISH_UPDATE_ADMIN: "1" } }, async (app) => {
+      await app.click(`button[aria-label="Inställningar"]`);
+      await app.waitForElement("[data-testid=update-auto]");
+      assert.equal(await app.eval(`document.querySelector("[data-testid=update-auto]").disabled`), false);
+      assert.match(await app.eval(managedText), /Du är lokal administratör/);
+      await app.click("[data-testid=update-auto]");
+      await app.waitForElement("[data-testid=update-prompt]", 20000);
+      assert.ok(hits.includes("/setup"), "nedladdad");
+    });
+  } finally {
+    srv.close();
+  }
+});
+
 test("delad miljö från installationen: utan svar eller behörighet öppnas den lokala miljön tyst och snabbt", async (t) => {
   // En server som tar emot anslutningen men aldrig svarar (tidsgränsen), och en stängd port.
   const silent = [];

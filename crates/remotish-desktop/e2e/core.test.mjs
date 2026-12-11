@@ -56,6 +56,27 @@ test("kommandopaletten snabbansluter till ett lokalt skal och terminalen tar emo
     const backend = await app.invoke("term_screen", { id: s.id });
     assert.ok(backend.includes("REMOTISH_E2E"), "backendens emulator ser samma utdata");
 
+    // Högerklick: en kort meny med de vanligaste valen och "Visa fler alternativ" sist.
+    const items = `[...document.querySelectorAll("[role=menu] [role=menuitem]")].map(e => e.textContent.trim())`;
+    const term = `[data-testid=terminal][data-session="${s.id}"]`;
+    await app.contextmenu(term);
+    await app.waitForElement("[data-testid=menu-more]");
+    const short = await app.eval(items);
+    for (const want of ["Kopiera", "Klistra in", "Markera allt", "Sök i bufferten", "Rensa skärmen", "Koppla ner"]) {
+      assert.ok(short.some((x) => x.startsWith(want)), `${want} i den korta menyn: ${short}`);
+    }
+    assert.ok(!short.some((x) => x.includes("XMODEM") || x.includes("Klona session")), `den korta menyn: ${short}`);
+    assert.ok(short.at(-1).startsWith("Visa fler alternativ"), "Visa fler alternativ sist");
+    await app.click("[data-testid=menu-more]");
+    await app.waitFor(`${items}.some(x => x.includes("Skicka med XMODEM"))`, 5000, "hela menyn efter Visa fler alternativ");
+    await app.key("Escape");
+    await app.waitFor(`!document.querySelector("[role=menu]")`);
+    // Skift+högerklick visar hela menyn direkt.
+    await app.contextmenu(term, { full: true });
+    await app.waitFor(`${items}.some(x => x.includes("Klona session"))`, 5000, "hela menyn med Skift");
+    assert.equal(await app.eval(`!!document.querySelector("[data-testid=menu-more]")`), false);
+    await app.key("Escape");
+
     // Fliken stängs och sessionen avslutas.
     await app.click(`[data-testid=tab][data-view=terminal] .tab-close`);
     await app.waitFor(`window.__TAURI_INTERNALS__.invoke("sessions_list").then(l => l.length === 0)`);

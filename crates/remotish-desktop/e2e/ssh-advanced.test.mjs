@@ -43,7 +43,7 @@ function totp(hex) {
 }
 
 async function openMenuItem(app, id, testid) {
-  await app.contextmenu(vis(`[data-testid=terminal][data-session="${id}"]`));
+  await app.contextmenu(vis(`[data-testid=terminal][data-session="${id}"]`), { full: true });
   await app.click(`[data-testid=${testid}]`);
 }
 
@@ -195,7 +195,7 @@ test("SSH: keyboard-interactive med engångskod i dialogen, sessionsinformation 
     await app.waitFor(`window.__TAURI_INTERNALS__.invoke("term_trace_get")`, 5000, "spårning på");
     await app.invoke("term_resize", { id, cols: 101, rows: 33 });
     await app.waitForTerm(id, "[spårning] Kanal: window-change 101x33");
-    await app.contextmenu(vis(`[data-testid=terminal][data-session="${id}"]`));
+    await app.contextmenu(vis(`[data-testid=terminal][data-session="${id}"]`), { full: true });
     assert.match(await text(app, "[data-testid=menu-trace]"), /Stäng av protokollspårning/);
     await app.click("[data-testid=menu-trace]");
     await app.waitFor(`window.__TAURI_INTERNALS__.invoke("term_trace_get").then(v => !v)`, 5000, "spårning av");

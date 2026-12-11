@@ -154,7 +154,7 @@ test("terminalalternativ: färgschema, markör, nyckelord, lås, Answerback, tec
       await waitScreen(app, id, "hå");
 
       // Lås: inmatning går inte fram förrän sessionen låsts upp med rätt lösenord.
-      await app.contextmenu(vis("[data-testid=terminal]"));
+      await app.contextmenu(vis("[data-testid=terminal]"), { full: true });
       await app.click("text=Lås session…");
       await app.fill("[data-testid=prompt-input]", "hemligt");
       await app.click("[data-testid=prompt-ok]");

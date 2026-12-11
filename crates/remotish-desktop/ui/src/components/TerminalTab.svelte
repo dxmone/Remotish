@@ -2,7 +2,7 @@
   // Flik för en terminalsession: verktygsfält, sökfält, terminal, ZMODEM-förlopp,
   // kommandofönster och knappfält.
   import { onMount } from "svelte";
-  import { Copy, ClipboardPaste, Search, Eraser, ZoomIn, ZoomOut, FileText, Terminal as TerminalIcon, LayoutGrid, Plug, Unplug, RotateCw, Keyboard, MoreHorizontal, TextSelect, Lock, LockOpen, Circle, Square, Upload, Download } from "@lucide/svelte";
+  import { Copy, ClipboardPaste, Search, Eraser, ZoomIn, ZoomOut, FileText, Terminal as TerminalIcon, LayoutGrid, Plug, Unplug, RotateCw, Keyboard, MoreHorizontal, Ellipsis, TextSelect, Lock, LockOpen, Circle, Square, Upload, Download } from "@lucide/svelte";
   import Terminal from "./Terminal.svelte";
   import ContextMenu, { type MenuItem } from "./ContextMenu.svelte";
   import FindBar from "./term/FindBar.svelte";
@@ -168,13 +168,37 @@
     app.toast(`${r.keymap.length} tangenter mappade${r.skipped ? ` (${r.skipped} hoppades över)` : ""}`, "success");
   }
 
-  function contextMenu(e: MouseEvent) {
+  /** Snabbmenyn: först de vanligaste valen och "Visa fler alternativ" (som för anslutningarna i
+   *  trädet). Hela menyn visas direkt med Skift+högerklick (när högerklick inte klistrar in) och från
+   *  knappen Fler åtgärder. */
+  function contextMenu(e: MouseEvent, full = false) {
     if (!s) return;
     const sel = view?.hasSelection() ?? false;
+    const pasteOnRight = term.prefs.pasteOnRightClick;
+    const at = { x: e.clientX, y: e.clientY };
+    const all = fullMenu(sel);
     menu = {
-      x: e.clientX,
-      y: e.clientY,
-      items: [
+      ...at,
+      items:
+        full || (e.shiftKey && !pasteOnRight)
+          ? all
+          : [
+              { label: "Kopiera", icon: Copy, shortcut: "Ctrl+Shift+C", disabled: !sel, testid: "menu-copy", action: () => view?.copy() },
+              { label: "Klistra in", icon: ClipboardPaste, shortcut: "Ctrl+Shift+V", disabled: s.closed, testid: "menu-paste", action: () => view?.paste() },
+              { label: "Markera allt", icon: TextSelect, action: () => view?.selectAll() },
+              { label: "Sök i bufferten", icon: Search, shortcut: "Ctrl+Shift+F", action: () => (finding = true) },
+              { label: "Rensa skärmen", icon: Eraser, action: () => view?.clear() },
+              "separator",
+              s.closed ? { label: "Återanslut", icon: RotateCw, action: reconnect } : { label: "Koppla ner", icon: Unplug, danger: true, action: disconnect },
+              "separator",
+              { label: "Visa fler alternativ", icon: Ellipsis, shortcut: pasteOnRight ? undefined : "Skift+högerklick", testid: "menu-more", action: () => (menu = { ...at, items: all }) },
+            ],
+    };
+  }
+
+  function fullMenu(sel: boolean): MenuItem[] {
+    if (!s) return [];
+    return [
         { label: "Kopiera", icon: Copy, shortcut: "Ctrl+Shift+C", disabled: !sel, action: () => view?.copy() },
         { label: "Klistra in", icon: ClipboardPaste, shortcut: "Ctrl+Shift+V", disabled: s.closed, action: () => view?.paste() },
         { label: "Klistra in som citat", icon: Quote, disabled: s.closed, testid: "menu-paste-quoted", action: () => view?.pasteQuoted() },
@@ -208,13 +232,12 @@
         s.closed
           ? { label: "Återanslut", icon: RotateCw, action: reconnect }
           : { label: "Koppla ner", icon: Unplug, danger: true, action: disconnect },
-      ],
-    };
+    ];
   }
 
   function moreMenu(e: MouseEvent) {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    contextMenu(new MouseEvent("contextmenu", { clientX: r.right - 230, clientY: r.bottom + 4 }));
+    contextMenu(new MouseEvent("contextmenu", { clientX: r.right - 230, clientY: r.bottom + 4 }), true);
   }
 </script>
 

@@ -222,7 +222,7 @@
       {#if upd}
         <div class="row">
           <div class="lbl"><div class="name">Uppdatera automatiskt</div><div class="desc">Söker efter nya versioner på GitHub när appen startar och var sjätte timme, laddar ner dem och frågar om de ska installeras nu eller senare.</div></div>
-          <input type="checkbox" checked={upd.auto} disabled={upd.portable || upd.managed} onchange={(e) => setAuto(e.currentTarget.checked)} data-testid="update-auto" />
+          <input type="checkbox" checked={upd.auto && upd.canInstall} disabled={!upd.canInstall} onchange={(e) => setAuto(e.currentTarget.checked)} data-testid="update-auto" />
         </div>
         <div class="row">
           <div class="lbl" data-testid="update-status">
@@ -239,11 +239,17 @@
               <div class="desc">{upd.checked ? "Det här är den senaste versionen." : "Sök efter en nyare version."}</div>
             {/if}
             {#if upd.error}<div class="desc warn" data-testid="update-error">{upd.error}</div>{/if}
-            {#if upd.managed && !upd.portable}<div class="desc" data-testid="update-managed">Remotish är installerat för hela datorn: uppdateringar installeras av en administratör och laddas inte ner automatiskt.</div>{/if}
+            {#if upd.managed && !upd.portable}
+              {#if upd.canInstall}
+                <div class="desc" data-testid="update-managed">Remotish är installerat för alla användare på datorn. Du är lokal administratör, så Windows frågar om behörighet när uppdateringen installeras.</div>
+              {:else}
+                <div class="desc" data-testid="update-managed">Remotish är installerat för alla användare på datorn och uppdateras av en lokal administratör. Du kan se om det finns en ny version, men den laddas inte ner eller installeras härifrån.</div>
+              {/if}
+            {/if}
             {#if upd.portable}<div class="desc">Den portabla versionen uppdateras genom att packa upp den nya versionen från releasesidan.</div>{/if}
           </div>
           <div class="act">
-            {#if upd.available && !upd.portable}
+            {#if upd.available && upd.canInstall}
               {#if upd.available.downloaded}
                 <button class="btn primary" onclick={() => app.run(() => updateApi.install())} data-testid="update-install">Installera nu</button>
               {:else}
