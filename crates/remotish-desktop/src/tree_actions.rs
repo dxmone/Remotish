@@ -745,11 +745,12 @@ pub fn connect_as_options(state: State<Shared>, id: Uuid) -> R<ConnectAsOptions>
 
 /// "Anslut som" (`ButtonItemConnectAs_Click`): kräver behörigheten `ConnectAs` på anslutningen.
 #[tauri::command]
-pub fn connect_as(state: State<Shared>, id: Uuid, connect_as: ConnectAs) -> R<Option<PasswordRequest>> {
+pub fn connect_as(state: State<Shared>, id: Uuid, connect_as: ConnectAs, protocol: Option<remotish_core::Protocol>) -> R<Option<PasswordRequest>> {
     let mut c = state.lock();
     let (conn, _) = c.readable_connection(id, "ansluta till")?;
     c.require_item_ident(conn, security::CONNECT_AS, "ansluta som annan användare till")?;
-    c.connect_item_opts(id, None, &ConnectOptions { connect_as: Some(connect_as), ..Default::default() })
+    // `protocol`: t.ex. SFTP för en SSH-anslutning (Filöverföring → Sparad server).
+    c.connect_item_opts(id, protocol, &ConnectOptions { connect_as: Some(connect_as), ..Default::default() })
 }
 
 /// "Anslut som" för flera markerade (anslutningar och mappar): samma inloggning – t.ex. användarnamn

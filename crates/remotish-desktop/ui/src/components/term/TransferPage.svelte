@@ -3,8 +3,11 @@
   // FTP/FTPS och skicka/ta emot filer mellan den här datorn och servern (SftpTab), TFTP-server
   // (inbyggd server för nätverksutrustning) och ZMODEM-mottagning (rz/sz) i terminalsessioner.
   import { onMount, tick } from "svelte";
-  import { ArrowRightLeft, FolderOpen, Play, Square, Server, Trash2, Download, FolderSymlink, Plug, ShieldCheck } from "@lucide/svelte";
+  import { ArrowRightLeft, FolderOpen, Play, Square, Server, Trash2, Download, FolderSymlink, Plug, ShieldCheck, UserRound, ChevronDown } from "@lucide/svelte";
   import { api } from "../../lib/api";
+  import ContextMenu, { type MenuItem } from "../ContextMenu.svelte";
+  import { data } from "../../lib/data.svelte";
+  import { dataApi, type ConnectAs } from "../../lib/api-data";
   import type { FtpRequest } from "../../lib/api-term";
   import { app } from "../../lib/state.svelte";
   import { term } from "../../lib/term-state.svelte";
@@ -87,6 +90,35 @@
     if (req) app.passwordRequest = req;
   }
 
+  // "Anslut som" för den valda servern: senast använda inloggning direkt, övriga i en meny
+  // (samma val som Anslut som i trädet), alltid med SFTP.
+  type LastUsed = { label: string; connectAs: ConnectAs };
+  let lastUsed = $state<LastUsed[]>([]);
+  let asMenu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const savedNode = $derived(saved.find((r) => r.node.id === savedId)?.node ?? null);
+  const canConnectAs = $derived(!!savedNode && savedNode.rights?.connectAs !== false);
+  $effect(() => {
+    const id = savedId;
+    lastUsed = [];
+    if (!id || !canConnectAs) return;
+    dataApi
+      .connectAsOptions(id)
+      .then((o) => {
+        if (savedId === id) lastUsed = o.lastUsed;
+      })
+      .catch(() => {});
+  });
+  async function connectSavedAs(ca: ConnectAs, id = savedId) {
+    if (!id) return;
+    const req = await app.run(() => dataApi.connectAs(id, ca, "Sftp"));
+    if (req) app.passwordRequest = req;
+  }
+  async function openAsMenu(e: MouseEvent) {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const id = savedId;
+    asMenu = { x: r.left, y: r.bottom + 4, items: await data.connectAsItems(id, (ca) => connectSavedAs(ca, id), "Öppna SFTP som") };
+  }
+
   async function connectManual() {
     const h = host.trim();
     if (!h) return;
@@ -129,10 +161,14 @@
       </div>
     </div>
     {#if source === "saved"}
-      <p class="muted small">SSH- och SFTP-servrar i miljön öppnas med SFTP och sina sparade inloggningar. Dubbelklicka eller välj och klicka på Anslut.</p>
+      <p class="muted small">SSH- och SFTP-servrar i miljön öppnas med SFTP. <b>Anslut</b> (eller dubbelklick) använder serverns egen inloggning, <b>som …</b> den senast använda och <b>Anslut som</b> låter dig välja en annan.</p>
       <div class="row">
         <input class="input" placeholder="Sök server…" bind:value={savedQuery} data-testid="transfer-saved-search" />
-        <button class="btn primary" disabled={!savedId} onclick={() => connectSaved()} data-testid="transfer-saved-connect"><Plug size={13} />Anslut</button>
+        <button class="btn" class:primary={!lastUsed.length} disabled={!savedId} title="Anslut med serverns egen inloggning" onclick={() => connectSaved()} data-testid="transfer-saved-connect"><Plug size={13} />Anslut</button>
+        {#if lastUsed.length}
+          <button class="btn primary as" title="Öppna SFTP med den senast använda inloggningen" onclick={() => connectSavedAs(lastUsed[0].connectAs)} data-testid="transfer-saved-connect-last"><UserRound size={13} />som <b>{lastUsed[0].label}</b></button>
+        {/if}
+        <button class="btn" disabled={!canConnectAs} title="Välj inloggning: senast använda, en inloggningsuppgift eller en tillfällig" onclick={openAsMenu} data-testid="transfer-saved-connect-as">Anslut som<ChevronDown size={13} /></button>
       </div>
       <div class="saved" role="listbox" aria-label="Sparade servrar" data-testid="transfer-saved-list">
         {#each savedShown as r (r.node.id)}
@@ -143,6 +179,7 @@
           <div class="empty">{saved.length ? "Ingen server matchar sökningen." : "Inga SSH- eller SFTP-servrar i miljön."}</div>
         {/each}
       </div>
+      {#if asMenu}<ContextMenu {...asMenu} onclose={() => (asMenu = null)} />{/if}
     {:else}
       <div class="manual">
         <div class="field">
@@ -315,6 +352,14 @@
   .seg button.on {
     background: var(--surface-active);
     color: var(--text);
+  }
+  .btn.as {
+    max-width: 260px;
+  }
+  .btn.as b {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .saved {
     display: flex;

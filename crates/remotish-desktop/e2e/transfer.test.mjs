@@ -98,3 +98,37 @@ test("FTP: fel lösenord ger ett tydligt fel och ingen flik som hänger", async 
     ftp.close();
   }
 });
+
+test("Filöverföring → Sparad server: Anslut, som senast använda inloggning och Anslut som-menyn öppnar SFTP", async (t) => {
+  await withApp(t, async (app) => {
+    const tree = await app.invoke("tree_get");
+    const conns = tree.find((n) => n.kind === "folder-connections")?.id ?? tree[0].id;
+    const creds = tree.find((n) => n.text === "Inloggningsuppgifter")?.id;
+    const cred = await app.invoke("item_save", { request: { kind: "credential", id: null, parent: creds, name: "Drift-admin", description: "", username: "drift", domain: null, alwaysPrompt: false, password: "x", clearPassword: false } });
+    // En stängd port: anslutningen misslyckas direkt, men fliken visar vilket protokoll som öppnades.
+    const id = await app.invoke("item_save", { request: { kind: "connection", id: null, parent: conns, name: "linux01", description: "", externalId: null, settings: { protocol: "Ssh", host: "127.0.0.1", port: 1 } } });
+    await app.invoke("connect_as", { id, connectAs: { kind: "credential", id: cred }, protocol: null });
+    const sftpTabs = `window.__TAURI_INTERNALS__.invoke("sessions_list").then(l => l.filter(s => s.kind === "sftp" && s.connection === ${JSON.stringify(id)}).length)`;
+
+    await app.click(`button[aria-label="Filöverföring"]`);
+    await app.waitForElement("[data-testid=transfer-connect]");
+    await app.click("[data-testid=transfer-source-saved]");
+    await app.click(`[data-testid=transfer-saved-item][data-id="${id}"]`);
+    const chip = await app.waitFor(`document.querySelector("[data-testid=transfer-saved-connect-last]")?.textContent`, 10000, "som senast använda");
+    assert.match(chip, /som Drift-admin/);
+    assert.ok(await app.eval(`!!document.querySelector("[data-testid=transfer-saved-connect]")`), "Anslut finns kvar");
+
+    await app.click("[data-testid=transfer-saved-connect-last]");
+    await app.waitFor(`${sftpTabs}.then(n => n === 1)`, 10000, "en SFTP-flik");
+    const last = await app.invoke("connect_as_options", { id });
+    assert.deepEqual(last.lastUsed[0].connectAs, { kind: "credential", id: cred });
+
+    // Anslut som-menyn: inloggningsuppgiften i listan.
+    await app.click(`button[aria-label="Filöverföring"]`);
+    await app.click(`[data-testid=transfer-saved-item][data-id="${id}"]`);
+    await app.click("[data-testid=transfer-saved-connect-as]");
+    await app.waitFor(`[...document.querySelectorAll("[role=menuitem]")].some(e => e.textContent.trim() === "Drift-admin")`, 5000, "menyn");
+    await app.eval(`[...document.querySelectorAll("[role=menuitem]")].find(e => e.textContent.trim() === "Drift-admin").click()`);
+    await app.waitFor(`${sftpTabs}.then(n => n === 2)`, 10000, "en andra SFTP-flik");
+  });
+});

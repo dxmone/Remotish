@@ -1,8 +1,9 @@
 <script lang="ts">
   // Kommandopalett (Ctrl+K): sök bland anslutningar eller skriv en adress för snabbanslutning.
   // Den markerade anslutningen erbjuder "som <senast använda inloggning>" (Anslut som → Senast
-  // använda): Skift+Enter eller klick ansluter med den, Tab byter till nästa senast använda.
-  import { Search, Zap, CornerDownLeft, UserRound } from "@lucide/svelte";
+  // använda): Skift+Enter ansluter med den och Tab byter till nästa. Klick på "som …" (eller
+  // Alt+↓) visar alla val: senast använda, sparade inloggningsuppgifter och Anpassad….
+  import { Search, Zap, CornerDownLeft, UserRound, ChevronDown, KeyRound, History, PenLine } from "@lucide/svelte";
   import NodeIcon from "./NodeIcon.svelte";
   import { app } from "../lib/state.svelte";
   import { data } from "../lib/data.svelte";
@@ -31,38 +32,65 @@
 
   $effect(() => input?.focus());
 
-  // Senast använda inloggningar för den markerade anslutningen.
-  type LastUsed = { label: string; connectAs: ConnectAs };
-  const cache = new Map<string, LastUsed[]>();
-  let lastUsed = $state<LastUsed[]>([]);
+  // Inloggningarna för den markerade anslutningen: senast använda först, sedan övriga sparade
+  // inloggningsuppgifter som användaren får läsa.
+  type Choice = { label: string; connectAs: ConnectAs; recent: boolean };
+  const cache = new Map<string, Choice[]>();
+  let choices = $state<Choice[]>([]);
   let asIndex = $state(0);
+  let asOpen = $state(false);
+  let pick = $state(0);
   const activeNode = $derived(index < results.length ? results[index].node : null);
   $effect(() => {
     const n = activeNode;
     asIndex = 0;
+    asOpen = false;
     if (!n || !n.rights.read || !n.rights.connectAs) {
-      lastUsed = [];
+      choices = [];
       return;
     }
     const id = n.id;
-    lastUsed = cache.get(id) ?? [];
+    choices = cache.get(id) ?? [];
     if (cache.has(id)) return;
     dataApi
       .connectAsOptions(id)
       .then((o) => {
-        cache.set(id, o.lastUsed);
-        if (activeNode?.id === id) lastUsed = o.lastUsed;
+        const list: Choice[] = o.lastUsed.map((l) => ({ ...l, recent: true }));
+        for (const c of o.credentials) {
+          if (!list.some((l) => l.connectAs.kind === "credential" && l.connectAs.id === c.id))
+            list.push({ label: c.folder ? `${c.folder} / ${c.name}` : c.name, connectAs: { kind: "credential", id: c.id }, recent: false });
+        }
+        cache.set(id, list);
+        if (activeNode?.id === id) choices = list;
       })
       .catch(() => cache.set(id, []));
   });
-  const as = $derived(lastUsed[asIndex] ?? null);
+  const recentCount = $derived(choices.filter((c) => c.recent).length);
+  // Utan senast använda visas "Anslut som…" (listan), inte en förvald inloggning.
+  const as = $derived(recentCount ? (choices[asIndex] ?? null) : null);
+
+  function connectAs(i: number, ca: ConnectAs) {
+    const n = results[i]?.node;
+    if (!n) return;
+    close();
+    data.connectAs(n.id, ca);
+  }
 
   function chooseAs(i: number) {
+    if (as) connectAs(i, as.connectAs);
+  }
+
+  // Anpassad…: tillfälligt användarnamn och lösenord (som Anslut som → Anpassad… i trädet).
+  function custom(i: number) {
     const n = results[i]?.node;
-    const ca = as;
-    if (!n || !ca) return;
+    if (!n) return;
     close();
-    data.connectAs(n.id, ca.connectAs);
+    data.treeDialog = { kind: "login", title: `Anslut som – ${n.text}`, submit: (username, password) => data.connectAs(n.id, { kind: "custom", username, password }) };
+  }
+
+  function openAs() {
+    asOpen = true;
+    pick = as ? asIndex : 0;
   }
 
   function close() {
@@ -76,11 +104,23 @@
   }
 
   function keydown(e: KeyboardEvent) {
-    if (e.key === "ArrowDown") index = (index + 1) % Math.max(total, 1);
+    // Listan med inloggningar: pilar, Enter ansluter, Esc stänger listan.
+    if (asOpen) {
+      const n = choices.length + 1;
+      if (e.key === "ArrowDown") pick = (pick + 1) % n;
+      else if (e.key === "ArrowUp") pick = (pick - 1 + n) % n;
+      else if (e.key === "Enter") pick < choices.length ? connectAs(index, choices[pick].connectAs) : custom(index);
+      else if (e.key === "Escape" || e.key === "Tab") asOpen = false;
+      else return;
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "ArrowDown" && e.altKey && choices.length) openAs();
+    else if (e.key === "ArrowDown") index = (index + 1) % Math.max(total, 1);
     else if (e.key === "ArrowUp") index = (index - 1 + total) % Math.max(total, 1);
     else if (e.key === "Enter" && e.shiftKey && as) chooseAs(index);
     else if (e.key === "Enter") choose(index);
-    else if (e.key === "Tab" && lastUsed.length > 1) asIndex = (asIndex + (e.shiftKey ? lastUsed.length - 1 : 1)) % lastUsed.length;
+    else if (e.key === "Tab" && as && choices.length > 1) asIndex = (asIndex + (e.shiftKey ? choices.length - 1 : 1)) % choices.length;
     else if (e.key === "Escape") close();
     else return;
     e.preventDefault();
@@ -109,23 +149,40 @@
           <span class="name">{r.node.text}</span>
           <span class="path">{r.path}</span>
           <span class="host mono">{r.node.host ?? ""}</span>
-          {#if i === index && as}
+          {#if i === index && choices.length}
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <span
               class="as"
+              class:open={asOpen}
               role="button"
               tabindex="-1"
-              title={lastUsed.length > 1 ? "Skift+Enter ansluter som den här inloggningen, Tab byter till nästa senast använda" : "Skift+Enter ansluter som den här inloggningen"}
+              title={as ? "Klicka för att välja en annan inloggning. Skift+Enter ansluter som den här, Tab byter." : "Välj inloggning"}
               onclick={(e) => {
                 e.stopPropagation();
-                chooseAs(i);
+                if (asOpen) asOpen = false;
+                else openAs();
+                input?.focus();
               }}
               data-testid="palette-connect-as"
             >
-              <UserRound size={13} /> som <b>{as.label}</b>{#if lastUsed.length > 1}<span class="count">{asIndex + 1}/{lastUsed.length}</span>{/if}<span class="kbd">⇧↵</span>
+              <UserRound size={13} />
+              {#if as}som <b>{as.label}</b>{#if choices.length > 1}<span class="count">{asIndex + 1}/{choices.length}</span>{/if}<span class="kbd">⇧↵</span>{:else}Anslut som…{/if}
+              <ChevronDown size={13} />
             </span>
           {/if}
         </button>
+        {#if i === index && asOpen}
+          <div class="as-list" role="listbox" aria-label="Anslut som" data-testid="palette-as-list">
+            {#each choices as c, k (k)}
+              <button class="as-item" class:active={pick === k} role="option" aria-selected={pick === k} onmouseenter={() => (pick = k)} onclick={() => connectAs(i, c.connectAs)} data-testid="palette-as-item">
+                {#if c.recent}<History size={13} />{:else}<KeyRound size={13} />{/if}<span>{c.label}</span>{#if c.recent}<span class="tag">senast använd</span>{/if}
+              </button>
+            {/each}
+            <button class="as-item" class:active={pick === choices.length} role="option" aria-selected={pick === choices.length} onmouseenter={() => (pick = choices.length)} onclick={() => custom(i)} data-testid="palette-as-custom">
+              <PenLine size={13} /><span>Anpassad…</span>
+            </button>
+          </div>
+        {/if}
       {/each}
       {#if quick}
         <button class="item quick" class:active={index === results.length} role="option" aria-selected={index === results.length} onmouseenter={() => (index = results.length)} onclick={() => choose(results.length)} data-testid="palette-quick">
@@ -234,6 +291,47 @@
     white-space: nowrap;
     overflow: hidden;
     cursor: pointer;
+  }
+  .as.open {
+    border-color: var(--accent);
+    color: var(--text);
+  }
+  .as-list {
+    display: flex;
+    flex-direction: column;
+    margin: 2px 0 6px 34px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-sunken);
+  }
+  .as-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: none;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+  .as-item span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .as-item.active {
+    background: var(--accent-soft);
+    color: var(--text);
+  }
+  .as-item .tag {
+    margin-left: auto;
+    color: var(--text-faint);
+    font-size: var(--text-xs);
   }
   .as:hover {
     border-color: var(--accent);

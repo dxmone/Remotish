@@ -47,14 +47,23 @@
   onMount(() => {
     const id = s?.id;
     if (id === undefined) return;
-    termApi.sftp(id).then((x) => (v = x)).catch(() => {});
+    // Lyssna först och hämta sedan läget: ett svar som kommer medan lyssnaren registreras går
+    // annars förlorat (fliken stod kvar på "Läser /…").
+    const listening = termEvents.sftp((x) => {
+      if (x.id === id) {
+        if (v?.path !== x.path) selected = [];
+        v = x;
+      }
+    });
+    listening
+      .then(() => termApi.sftp(id))
+      .then((x) => {
+        // En händelse som redan kommit är nyare.
+        if (!v) v = x;
+      })
+      .catch(() => {});
     const offs = [
-      termEvents.sftp((x) => {
-        if (x.id === id) {
-          if (v?.path !== x.path) selected = [];
-          v = x;
-        }
-      }),
+      listening,
       // Filer som släpps från Utforskaren (Tauri ger sökvägar).
       getCurrentWebview().onDragDropEvent((e) => {
         if (!active || !root) return;

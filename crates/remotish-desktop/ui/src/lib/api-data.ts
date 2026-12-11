@@ -661,7 +661,8 @@ export const dataApi = {
   /** "Anslut som": ingen inloggning, en inloggningsuppgift eller en tillfällig. */
   /** "Anslut som" för flera markerade: samma inloggning för alla. */
   connectManyAs: (ids: string[], connectAs: ConnectAs) => invoke<import("./api").PasswordRequest[]>("connect_many_as", { ids, connectAs }),
-  connectAs: (id: string, connectAs: ConnectAs) => invoke<import("./api").PasswordRequest | null>("connect_as", { id, connectAs }),
+  connectAs: (id: string, connectAs: ConnectAs, protocol: import("./api").Protocol | null = null) =>
+    invoke<import("./api").PasswordRequest | null>("connect_as", { id, connectAs, protocol }),
   connectWithProtocol: (id: string, protocol: string) => invoke<import("./api").PasswordRequest | null>("connect_with_protocol", { id, protocol }),
   connectDefaultBrowser: (id: string) => invoke<string>("connect_default_browser", { id }),
   connectViaLaps: (id: string) => invoke<import("./api").PasswordRequest | null>("connect_via_laps", { id }),

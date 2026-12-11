@@ -1325,3 +1325,34 @@ test("Ctrl+K: den markerade anslutningen erbjuder senast använda inloggning (Sk
     tcp.close();
   }
 });
+
+test("Ctrl+K: klick på som … visar alla inloggningar (senast använda och sparade) och Anpassad…", async (t) => {
+  const tcp = await tcpServer();
+  try {
+    await withApp(t, async (app) => {
+      const { conns, creds } = await roots(app);
+      const used = await saveCredential(app, creds, "Använd", "a", "pw1");
+      const other = await saveCredential(app, creds, "Oanvänd", "o", "pw2");
+      const x = await saveConnection(app, conns, "val-x", { protocol: "Telnet", host: "127.0.0.1", port: tcp.port });
+      await waitTree(app, "val-x");
+      await app.invoke("connect_as", { id: x, connectAs: { kind: "credential", id: used } });
+      await app.waitFor(`window.__TAURI_INTERNALS__.invoke("connect_as_options", { id: ${JSON.stringify(x)} }).then(o => o.lastUsed.length === 1)`, 10000, "senast använda");
+
+      await app.click("button.new-tab");
+      await app.waitForElement("[data-testid=palette-input]");
+      await app.fill("[data-testid=palette-input]", "val-x");
+      await app.waitFor(`document.querySelector("[data-testid=palette-connect-as]")?.textContent.includes("som Använd")`, 10000, "som Använd");
+      await app.click("[data-testid=palette-connect-as]");
+      const items = await app.waitFor(`(() => { const l = [...document.querySelectorAll("[data-testid=palette-as-item]")].map(e => e.textContent.trim()); return l.length ? l : null; })()`, 5000, "listan");
+      assert.deepEqual(items, ["Användsenast använd", "Oanvänd"], "senast använda först (med märkning), sedan övriga sparade");
+      assert.ok(await app.eval(`!!document.querySelector("[data-testid=palette-as-custom]")`), "Anpassad…");
+      // Tangentbord: ↓ till Oanvänd, Enter ansluter som den.
+      await app.key("ArrowDown");
+      await app.key("Enter");
+      await app.waitFor(`!document.querySelector("[data-testid=palette-input]")`, 5000, "paletten stängs");
+      await app.waitFor(`window.__TAURI_INTERNALS__.invoke("connect_as_options", { id: ${JSON.stringify(x)} }).then(o => o.lastUsed[0]?.connectAs?.id === ${JSON.stringify(other)})`, 10000, "ansluten som Oanvänd");
+    });
+  } finally {
+    tcp.close();
+  }
+});
