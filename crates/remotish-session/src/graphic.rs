@@ -242,6 +242,9 @@ pub enum RemoteInput {
     Wheel { delta: i16 },
     /// Urklippstext till fjärrsidan.
     Clipboard(String),
+    /// Kopierade filer och mappar (fullständiga lokala sökvägar) som erbjuds fjärrsidan att
+    /// klistra in. Bara RDP; andra protokoll hoppar över dem.
+    ClipboardFiles(Vec<String>),
     Close,
 }
 

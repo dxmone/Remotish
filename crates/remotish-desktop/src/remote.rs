@@ -192,6 +192,14 @@ mod local_clipboard {
     pub fn text() -> Option<String> {
         clipboard_win::get_clipboard_string().ok()
     }
+    /// Kopierade filer och mappar (CF_HDROP, t.ex. från Utforskaren), om urklippet har sådana.
+    #[cfg(windows)]
+    pub fn files() -> Option<Vec<String>> {
+        if !clipboard_win::is_format_avail(clipboard_win::formats::CF_HDROP) {
+            return None;
+        }
+        clipboard_win::get_clipboard(clipboard_win::formats::FileList).ok().filter(|f: &Vec<String>| !f.is_empty())
+    }
     #[cfg(windows)]
     pub fn set_text(text: &str) -> Result<(), String> {
         clipboard_win::set_clipboard_string(text).map_err(|e| e.to_string())
@@ -202,6 +210,10 @@ mod local_clipboard {
     }
     #[cfg(not(windows))]
     pub fn text() -> Option<String> {
+        None
+    }
+    #[cfg(not(windows))]
+    pub fn files() -> Option<Vec<String>> {
         None
     }
     #[cfg(not(windows))]
@@ -1153,8 +1165,9 @@ impl Controller {
         }
     }
 
-    /// Erbjuder Windows urklipp (text) den anslutna session som har fokus, om urklippet ändrats
-    /// sedan sessionen senast fick det (eller satte det själv).
+    /// Erbjuder Windows urklipp den anslutna session som har fokus, om urklippet ändrats sedan
+    /// sessionen senast fick det (eller satte det själv). Kopierade filer och mappar går till
+    /// RDP-sessioner (servern hämtar innehållet när användaren klistrar in), annars text.
     fn offer_clipboard(&mut self) {
         if self.remotes.clip_checked.is_some_and(|t| t.elapsed() < CLIPBOARD_POLL) {
             return;
@@ -1162,11 +1175,19 @@ impl Controller {
         self.remotes.clip_checked = Some(Instant::now());
         let seq = local_clipboard::seq();
         let mut text = None;
+        let mut files = None;
         for r in self.remotes.sessions.values_mut() {
             if !r.connected || r.clip_seq == seq || !r.stream.focused.load(Ordering::Relaxed) {
                 continue;
             }
             r.clip_seq = seq;
+            if r.protocol != Protocol::Vnc
+                && let Some(f) = files.get_or_insert_with(local_clipboard::files).clone()
+            {
+                r.stream.stats.lock().unwrap_or_else(|e| e.into_inner()).clipboard_out += 1;
+                r.stream.send(RemoteInput::ClipboardFiles(f));
+                continue;
+            }
             let Some(t) = text.get_or_insert_with(local_clipboard::text).clone().filter(|t| !t.is_empty()) else { continue };
             // VNC (X11) använder LF som radslut.
             let t = if r.protocol == Protocol::Vnc { t.replace("\r\n", "\n") } else { t };

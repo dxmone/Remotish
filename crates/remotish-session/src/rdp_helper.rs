@@ -7,7 +7,8 @@
 //! - ut: 1 Status(text), 2 Connected(w,h), 3 Rect(x,y,w,h,RGBA), 4 Closed(fel eller tomt), 5 DesktopResize(w,h),
 //!   6 Clipboard(UTF-8), 7 ResizeUnsupported(w,h), 8 Pointer(0 standard | 1 dold | 2 b,h,hx,hy,RGBA)
 //! - in: 1 Key(scancode,extended,down), 2 MouseMove(x,y), 3 MouseButton(knapp,down), 4 Wheel(delta,horisontell),
-//!   5 Unicode(kodpunkt,down), 6 Resize(w,h,skalning), 7 Clipboard(UTF-8), 9 Close
+//!   5 Unicode(kodpunkt,down), 6 Resize(w,h,skalning), 7 Clipboard(UTF-8),
+//!   8 ClipboardFiles(UTF-8-sökvägar åtskilda av NUL), 9 Close
 
 use crate::SessionEvent;
 use crate::graphic::{Framebuffer, GraphicHandle, RemoteInput, RemotePointer};
@@ -144,6 +145,7 @@ pub fn input_frames(input: &RemoteInput) -> Vec<Vec<u8>> {
             vec![encode_frame(4, &[d[0], d[1], 0])]
         }
         RemoteInput::Clipboard(text) => vec![encode_frame(7, text.as_bytes())],
+        RemoteInput::ClipboardFiles(paths) => vec![encode_frame(8, paths.join("\0").as_bytes())],
         RemoteInput::Close => vec![encode_frame(9, &[])],
     }
 }
@@ -304,6 +306,7 @@ mod tests {
             vec![vec![6, 6, 0, 0, 0, 0x40, 6, 0x84, 3, 125, 0]]
         );
         assert_eq!(input_frames(&RemoteInput::Clipboard("å".into())), vec![vec![7, 2, 0, 0, 0, 0xc3, 0xa5]]);
+        assert_eq!(input_frames(&RemoteInput::ClipboardFiles(vec!["C:\\a".into(), "b".into()])), vec![vec![8, 6, 0, 0, 0, b'C', b':', b'\\', b'a', 0, b'b']]);
     }
 
     /// Inmatning medan en stor bildram läses i omgångar får inte tappa byte ur ramflödet.

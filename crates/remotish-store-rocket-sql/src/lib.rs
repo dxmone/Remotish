@@ -4,6 +4,7 @@
 //! Remotish kan användas mot befintlig infrastruktur. Skrivning sker via databasens egna
 //! stored procedures.
 
+mod conn;
 pub mod rocket_blocks;
 pub mod summary;
 
@@ -11,9 +12,7 @@ use remotish_core::security::{self, Assignment, GroupMember, RocketUser, Securit
 use remotish_core::settings::REMOTISH_CONNECTION_BLOCK;
 use remotish_core::item_state::{ItemState, StateType};
 use remotish_core::{Change, Item, NodeType, PropertyBlock, Snapshot, SqlAuthType, ids};
-use tiberius::{AuthMethod, Client, Config, EncryptionLevel, Row};
-use tokio::net::TcpStream;
-use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
+use tiberius::{AuthMethod, Config, EncryptionLevel, Row};
 use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
@@ -128,21 +127,13 @@ fn windows_auth() -> Result<AuthMethod> {
 }
 
 pub struct RocketSqlStore {
-    client: Client<Compat<TcpStream>>,
+    /// Återansluter av sig själv när anslutningen gått sönder (se `conn.rs`).
+    client: conn::Conn,
 }
 
 impl RocketSqlStore {
     pub async fn connect(target: &SqlTarget) -> Result<Self> {
-        let config = target.config()?;
-        let tcp = if target.instance.is_some() && target.port.is_none() {
-            use tiberius::SqlBrowser;
-            TcpStream::connect_named(&config).await?
-        } else {
-            TcpStream::connect(config.get_addr()).await?
-        };
-        tcp.set_nodelay(true)?;
-        let client = Client::connect(config, tcp.compat_write()).await?;
-        Ok(Self { client })
+        Ok(Self { client: conn::Conn::connect(target).await? })
     }
 
     /// Kontrollerar att Rockets tabeller finns.
@@ -659,9 +650,18 @@ impl RocketSqlStore {
     /// Remotish inte förstår lämnas orörda, utom när objektet tas bort.
     pub async fn apply(&mut self, changes: &[Change]) -> Result<()> {
         self.client.simple_query("SET XACT_ABORT ON; BEGIN TRANSACTION").await?.into_results().await?;
+        self.client.set_in_transaction(true);
         let result = self.apply_inner(changes).await;
-        let end = if result.is_ok() { "COMMIT TRANSACTION" } else { "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION" };
-        self.client.simple_query(end).await?.into_results().await?;
+        // Bröts anslutningen under transaktionen har servern redan rullat tillbaka den; då finns
+        // inget att avsluta, och nästa anrop öppnar en ny anslutning.
+        let lost = result.as_ref().is_err_and(conn::is_connection_lost);
+        if !lost {
+            let end = if result.is_ok() { "COMMIT TRANSACTION" } else { "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION" };
+            let ended = self.client.simple_query(end).await;
+            self.client.set_in_transaction(false);
+            ended?.into_results().await?;
+        }
+        self.client.set_in_transaction(false);
         result
     }
 

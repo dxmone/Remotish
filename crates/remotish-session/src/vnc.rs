@@ -160,6 +160,8 @@ async fn run(
                     m.extend(latin1);
                     w.write_all(&m).await.map_err(|e| e.to_string())?;
                 }
+                // RFB kan inte föra över filer.
+                Some(RemoteInput::ClipboardFiles(_)) => {}
                 Some(RemoteInput::Close) | None => {
                     reader.abort();
                     return Ok(());

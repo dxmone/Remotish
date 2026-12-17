@@ -34,6 +34,9 @@ pub const IN_UNICODE: u8 = 5;
 pub const IN_RESIZE: u8 = 6;
 /// Lokalt urklipp (UTF-8) som erbjuds fjärrsidan.
 pub const IN_CLIPBOARD: u8 = 7;
+/// Lokalt kopierade filer och mappar (fullständiga sökvägar, UTF-8, åtskilda av NUL) som erbjuds
+/// fjärrsidan att klistra in.
+pub const IN_CLIPBOARD_FILES: u8 = 8;
 pub const IN_CLOSE: u8 = 9;
 
 /// Övre gräns för inkommande ramar. Indataramar är små; bara urklippstext kan bli stor.
@@ -103,6 +106,7 @@ pub enum InputEvent {
     Unicode { codepoint: u32, down: bool },
     Resize { width: u16, height: u16, scale: u16 },
     Clipboard(String),
+    ClipboardFiles(Vec<String>),
     Close,
 }
 
@@ -225,6 +229,9 @@ pub fn decode_input(kind: u8, p: &[u8]) -> Result<InputEvent, String> {
         IN_CLIPBOARD => String::from_utf8(p.to_vec())
             .map(InputEvent::Clipboard)
             .map_err(|_| "urklippstexten är inte giltig UTF-8".to_owned()),
+        IN_CLIPBOARD_FILES => std::str::from_utf8(p)
+            .map(|s| InputEvent::ClipboardFiles(s.split('\0').filter(|f| !f.is_empty()).map(str::to_owned).collect()))
+            .map_err(|_| "sökvägarna i urklippet är inte giltig UTF-8".to_owned()),
         IN_CLOSE => Ok(InputEvent::Close),
         other => Err(format!("okänd indataramtyp {other}")),
     }
@@ -267,6 +274,7 @@ pub fn encode_input(ev: &InputEvent) -> Vec<u8> {
             (IN_RESIZE, p)
         }
         InputEvent::Clipboard(text) => (IN_CLIPBOARD, text.into_bytes()),
+        InputEvent::ClipboardFiles(paths) => (IN_CLIPBOARD_FILES, paths.join("\0").into_bytes()),
         InputEvent::Close => (IN_CLOSE, Vec::new()),
     };
     let mut out = vec![kind];
@@ -356,6 +364,7 @@ mod tests {
                 scale: 150,
             },
             InputEvent::Clipboard(String::from("Hej åäö") + "\r\n€"),
+            InputEvent::ClipboardFiles(vec![r"C:\Temp\rapport.pdf".into(), r"\\server\dela\mapp åäö".into()]),
             InputEvent::Close,
         ];
         let mut stream = Vec::new();

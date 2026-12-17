@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use ironrdp_blocking::Framed;
 use ironrdp_cliprdr::CliprdrClient;
-use ironrdp_cliprdr::pdu::ClipboardFormatId;
+use ironrdp_cliprdr::pdu::{ClipboardFormatId, FileDescriptor};
 use ironrdp_connector::sspi;
 use ironrdp_connector::sspi::generator::NetworkRequest;
 use ironrdp_connector::sspi::network_client::NetworkClient;
@@ -399,7 +399,16 @@ struct Clip {
     local: Option<String>,
     /// Format vi begärt av servern, i ordning (svaren anger inget format).
     requested: std::collections::VecDeque<ClipboardFormatId>,
+    /// Lokalt kopierade filer som erbjudits servern (fillistan), i stället för text.
+    offered_files: Option<Vec<FileDescriptor>>,
+    /// Sökvägarna bakom fillistan, för serverns FileContents-förfrågningar.
+    files: clipboard::LocalFiles,
+    /// Senaste genomgång av utgångna lås och överföringar (IronRDP:s `drive_timeouts`).
+    swept: Instant,
 }
+
+/// Så ofta urklippskanalens lås och överföringar gås igenom.
+const CLIP_SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 
 const FLUSH_INTERVAL: Duration = Duration::from_millis(16);
 const CLOSE_GRACE: Duration = Duration::from_secs(3);
@@ -458,6 +467,9 @@ fn active_session(
             queue,
             local: None,
             requested: Default::default(),
+            offered_files: None,
+            files: Default::default(),
+            swept: Instant::now(),
         }),
         pending_resize: None,
         resize_sent: None,
@@ -477,6 +489,15 @@ fn active_session(
             InputEvent::Clipboard(text) => {
                 if let Some(c) = &mut a.clip {
                     c.local = Some(text);
+                    c.offered_files = None;
+                }
+            }
+            InputEvent::ClipboardFiles(paths) => {
+                if let Some(c) = &mut a.clip {
+                    let (list, sources) = clipboard::collect_files(&paths);
+                    c.local = None;
+                    c.offered_files = (!list.is_empty()).then_some(list);
+                    c.files.set(sources);
                 }
             }
             InputEvent::Resize { width, height, scale } => a.pending_resize = Some((width, height, scale)),
@@ -873,7 +894,7 @@ fn input_operation(a: &Active, ev: InputEvent) -> Option<Operation> {
                 Operation::UnicodeKeyReleased(ch)
             })
         }
-        InputEvent::Resize { .. } | InputEvent::Clipboard(_) | InputEvent::Close => None,
+        InputEvent::Resize { .. } | InputEvent::Clipboard(_) | InputEvent::ClipboardFiles(_) | InputEvent::Close => None,
     }
 }
 
@@ -922,6 +943,7 @@ fn handle_input(a: &mut Active, framed: &mut TlsFramed, out: &mut Output, ev: In
             return try_resize(a, framed, out);
         }
         InputEvent::Clipboard(text) => return offer_clipboard(a, framed, text),
+        InputEvent::ClipboardFiles(paths) => return offer_files(a, framed, out, &paths),
         _ => {}
     }
     let Some(op) = input_operation(a, ev) else {
@@ -967,6 +989,7 @@ fn offer_clipboard(a: &mut Active, framed: &mut TlsFramed, text: String) -> Resu
     };
     let formats = clipboard::local_formats(Some(&text));
     clip.local = Some(text);
+    clip.offered_files = None;
     let ready = a
         .stage
         .get_svc_processor::<CliprdrClient>()
@@ -977,20 +1000,82 @@ fn offer_clipboard(a: &mut Active, framed: &mut TlsFramed, text: String) -> Resu
     Ok(())
 }
 
+/// Lokalt kopierade filer och mappar från appen: fillistan erbjuds servern direkt om kanalen är
+/// klar, annars när den blir det. Innehållet läses först när servern begär det.
+fn offer_files(a: &mut Active, framed: &mut TlsFramed, out: &mut Output, paths: &[String]) -> Result<(), String> {
+    let Some(clip) = &mut a.clip else {
+        return Ok(());
+    };
+    let (list, sources) = clipboard::collect_files(paths);
+    if list.is_empty() {
+        return Ok(());
+    }
+    clip.local = None;
+    clip.offered_files = Some(list.clone());
+    clip.files.set(sources);
+    send_file_list(a, framed, out, list)
+}
+
+/// Skickar fillistan (FormatList med `FileGroupDescriptorW`) om kanalen är klar. Har servern
+/// stängt av filkopiering via urklipp sägs det i statusraden.
+fn send_file_list(a: &mut Active, framed: &mut TlsFramed, out: &mut Output, list: Vec<FileDescriptor>) -> Result<(), String> {
+    let Some(c) = a.stage.get_svc_processor_mut::<CliprdrClient>() else {
+        return Ok(());
+    };
+    if !c.is_ready() {
+        return Ok(());
+    }
+    let messages = match c.initiate_file_copy(list) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("remotish-rdp: urklipp (fillista): {e}");
+            return out
+                .status("Servern tar inte emot filer via urklipp (filkopiering är avstängd för sessionen)")
+                .map_err(|e| io_err("Kunde inte skriva till stdout", e));
+        }
+    };
+    match a.stage.process_svc_processor_messages(messages) {
+        Ok(frame) => write_frame(framed, &frame),
+        Err(e) => {
+            eprintln!("remotish-rdp: urklipp (fillista): {e}");
+            Ok(())
+        }
+    }
+}
+
 /// Svarar på det som hänt på urklippskanalen under senaste behandlingen.
 fn handle_clipboard(a: &mut Active, framed: &mut TlsFramed, out: &mut Output) -> Result<(), String> {
     let Some(events) = a.clip.as_ref().map(|c| c.queue.drain()) else {
         return Ok(());
     };
+    if a.clip.as_ref().is_some_and(|c| c.swept.elapsed() >= CLIP_SWEEP_INTERVAL) {
+        if let Some(c) = &mut a.clip {
+            c.swept = Instant::now();
+        }
+        let ready = a.stage.get_svc_processor::<CliprdrClient>().is_some_and(CliprdrClient::is_ready);
+        if ready {
+            cliprdr_send(a, framed, "tidsgränser", CliprdrClient::drive_timeouts)?;
+        }
+    }
     for ev in events {
         let Some(clip) = &mut a.clip else {
             return Ok(());
         };
         match ev {
             ClipEvent::RequestFormatList => {
-                let formats = clipboard::local_formats(clip.local.as_deref());
-                cliprdr_send(a, framed, "formatlista", |c| c.initiate_copy(&formats))?;
+                if let Some(list) = clip.offered_files.clone() {
+                    send_file_list(a, framed, out, list)?;
+                } else {
+                    let formats = clipboard::local_formats(clip.local.as_deref());
+                    cliprdr_send(a, framed, "formatlista", |c| c.initiate_copy(&formats))?;
+                }
             }
+            ClipEvent::FileContents(request) => {
+                let response = clip.files.respond(&request);
+                cliprdr_send(a, framed, "filinnehåll", |c| c.submit_file_contents(response))?;
+            }
+            ClipEvent::Lock(id) => clip.files.lock(id),
+            ClipEvent::Unlock(id) => clip.files.unlock(id),
             ClipEvent::RemoteCopy(formats) => {
                 // Fjärrsidan kopierade: hämta texten direkt så att appen kan lägga den i
                 // Windows urklipp.
