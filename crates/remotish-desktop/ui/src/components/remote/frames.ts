@@ -6,14 +6,23 @@
 // Pekarmeddelande (RDP, kvitteras inte): 12 byte [0x50, 1, typ u8 (0 standard, 1 dold, 2 bild), 1 byte,
 // b, h, hotspot x, hotspot y (u16)], sedan PNG för typ 2. Blir CSS-pekaren på canvasen.
 
-export type FrameStats = { frames: number; rects: number; bytes: number; drawMs: number; maxDrawMs: number };
+export type FrameStats = {
+  frames: number;
+  rects: number;
+  bytes: number;
+  drawMs: number;
+  maxDrawMs: number;
+  /** performance.now() när det senaste bildmeddelandet kom fram respektive var ritat (mätningar). */
+  lastArrival: number;
+  lastDrawn: number;
+};
 
 type Item = { x: number; y: number; image?: ImageData; bitmap?: Promise<ImageBitmap> };
 
 export class FrameRenderer {
   private queue: Promise<void> = Promise.resolve();
   private ctx: CanvasRenderingContext2D;
-  stats: FrameStats = { frames: 0, rects: 0, bytes: 0, drawMs: 0, maxDrawMs: 0 };
+  stats: FrameStats = { frames: 0, rects: 0, bytes: 0, drawMs: 0, maxDrawMs: 0, lastArrival: 0, lastDrawn: 0 };
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -29,6 +38,8 @@ export class FrameRenderer {
 
   /** Köar ett meddelande; meddelanden ritas i ordning. */
   push(data: ArrayBuffer) {
+    const arrival = performance.now();
+    if (data.byteLength >= 1 && new Uint8Array(data, 0, 1)[0] === 0x52) this.stats.lastArrival = arrival;
     this.queue = this.queue.then(() => this.draw(data)).catch((e) => console.error("Remotish: kunde inte rita bild", e));
   }
 
@@ -99,6 +110,7 @@ export class FrameRenderer {
     this.stats.bytes += buf.byteLength;
     this.stats.drawMs += ms;
     this.stats.maxDrawMs = Math.max(this.stats.maxDrawMs, ms);
+    this.stats.lastDrawn = performance.now();
     this.onDrawn(seq);
   }
 }

@@ -49,8 +49,10 @@ pub const REMOTE_ID_BASE: SessionId = 1 << 40;
 
 /// Kortaste tid mellan två bildmeddelanden (≈ 60 bilder/s).
 const FRAME_INTERVAL: Duration = Duration::from_millis(15);
-/// Så ofta strömtråden tittar efter ändringar när inget väcker den.
-const POLL_INTERVAL: Duration = Duration::from_millis(8);
+/// Så ofta strömtråden tittar efter ändringar när inget väcker den. Sessionerna väcker den när en
+/// uppdatering är komplett (`Framebuffer::wake`) och vyn när den kvitterat, så det här behövs bara
+/// för förfiningen av JPEG-ytor och om vyn slutat kvittera.
+const POLL_INTERVAL: Duration = Duration::from_millis(25);
 /// Områden från så många pixlar delas i remsor som kodas parallellt (och avkodas parallellt i vyn).
 const SPLIT_MIN_PIXELS: usize = 512 * 512;
 const SPLIT_STRIPS: u16 = 4;
@@ -94,6 +96,15 @@ pub struct StreamStats {
     /// Begärda storleksbyten (Display Control/SetDesktopSize) och återanslutningar för ny storlek.
     pub resizes: u64,
     pub resize_reconnects: u64,
+    /// Senaste bildmeddelandet: när kodningen började och när det lämnats till webbvyn (ms sedan
+    /// 1970, för mätningar av var tiden går).
+    pub last_encode_start_ms: f64,
+    pub last_sent_ms: f64,
+}
+
+/// Nu i ms sedan 1970 (med delar av ms).
+fn epoch_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0)
 }
 
 /// Det som strömtråden, kommandona och kontrollern delar för en session.
@@ -443,7 +454,11 @@ fn stream_loop(s: &Stream) {
             let fb = s.framebuffer();
             let key = Arc::as_ptr(&fb) as usize;
             let pointer = {
-                let f = fb.lock().unwrap_or_else(|e| e.into_inner());
+                let mut f = fb.lock().unwrap_or_else(|e| e.into_inner());
+                // Sessionen väcker tråden när en uppdatering är klar (bildbufferten byts vid återanslutning).
+                if f.waker.is_none() {
+                    f.waker = Some(std::thread::current());
+                }
                 (last_pointer != Some((key, f.pointer_generation))).then(|| (f.pointer_generation, f.pointer.clone()))
             };
             if let Some((generation, p)) = pointer {
@@ -472,6 +487,7 @@ fn stream_loop(s: &Stream) {
         }
 
         let t0 = Instant::now();
+        let encode_start = epoch_ms();
         let fb = s.framebuffer();
         let (size, regions) = {
             let mut f = fb.lock().unwrap_or_else(|e| e.into_inner());
@@ -558,6 +574,8 @@ fn stream_loop(s: &Stream) {
         st.jpeg_rects += stats.jpeg_rects;
         st.encode_us += elapsed;
         st.max_encode_us = st.max_encode_us.max(elapsed);
+        st.last_encode_start_ms = encode_start;
+        st.last_sent_ms = epoch_ms();
     }
 }
 
@@ -691,7 +709,7 @@ pub enum InputEvent {
     Text { text: String },
     Key { key: String, down: bool },
     Move { x: u16, y: u16 },
-    /// 0 vänster, 1 höger, 2 mitten.
+    /// 0 vänster, 1 höger, 2 mitten, 3 bakåt (X1), 4 framåt (X2).
     Button { button: u8, down: bool },
     /// Positivt = upp.
     Wheel { delta: i16 },
@@ -718,7 +736,8 @@ pub fn to_remote(ev: InputEvent) -> Vec<RemoteInput> {
             .collect(),
         InputEvent::Key { key, down } => named_key(&key).map(|key| vec![RemoteInput::Key { key, down }]).unwrap_or_default(),
         InputEvent::Move { x, y } => vec![RemoteInput::MouseMove { x, y }],
-        InputEvent::Button { button, down } => vec![RemoteInput::MouseButton { button: button.min(2), down }],
+        InputEvent::Button { button, down } if button <= 4 => vec![RemoteInput::MouseButton { button, down }],
+        InputEvent::Button { .. } => vec![],
         InputEvent::Wheel { delta } => vec![RemoteInput::Wheel { delta: delta.clamp(-10, 10) }],
         InputEvent::Clipboard { text } => vec![RemoteInput::Clipboard(text)],
         InputEvent::Scancode { code, ext, down } => vec![RemoteInput::Scancode { code, extended: ext, down }],
@@ -1396,6 +1415,10 @@ mod tests {
         assert_eq!(ev.len(), 5);
         let sc = ev.into_iter().last().map(to_remote).unwrap();
         assert_eq!(sc, vec![RemoteInput::Scancode { code: 0x1d, extended: true, down: false }]);
+        // Bakåt/framåt-knapparna går fram oförändrade; okända knappar släpps.
+        assert_eq!(to_remote(InputEvent::Button { button: 3, down: true }), vec![RemoteInput::MouseButton { button: 3, down: true }]);
+        assert_eq!(to_remote(InputEvent::Button { button: 4, down: false }), vec![RemoteInput::MouseButton { button: 4, down: false }]);
+        assert!(to_remote(InputEvent::Button { button: 7, down: true }).is_empty());
     }
 
     #[test]

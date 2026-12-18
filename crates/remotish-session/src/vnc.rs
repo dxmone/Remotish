@@ -140,10 +140,13 @@ async fn run(
                     w.write_all(&pointer_event(px, py, mask)).await.map_err(|e| e.to_string())?;
                 }
                 Some(RemoteInput::MouseButton { button, down }) => {
-                    // VNC-bitar: 0 vänster, 1 mitten, 2 höger.
-                    let bit = match button { 0 => 1, 2 => 2, _ => 4 };
-                    if down { mask |= bit } else { mask &= !bit }
-                    w.write_all(&pointer_event(px, py, mask)).await.map_err(|e| e.to_string())?;
+                    // VNC-bitar: 0 vänster, 1 mitten, 2 höger. Bakåt/framåt (3, 4) saknas i RFB:s
+                    // vanliga knappmask och skickas inte.
+                    let bit = match button { 0 => 1, 2 => 2, 1 => 4, _ => 0 };
+                    if bit != 0 {
+                        if down { mask |= bit } else { mask &= !bit }
+                        w.write_all(&pointer_event(px, py, mask)).await.map_err(|e| e.to_string())?;
+                    }
                 }
                 Some(RemoteInput::Wheel { delta }) => {
                     // Hjulet är knapp 4 (upp) och 5 (ned): tryck och släpp per steg.
@@ -379,6 +382,7 @@ async fn read_loop<R: AsyncRead + Unpin>(
                         other => return Err(format!("VNC: servern skickade kodning {other} som inte begärts")),
                     }
                 }
+                fb.lock().unwrap().wake();
                 let _ = done.send(Ok(()));
             }
             1 => {

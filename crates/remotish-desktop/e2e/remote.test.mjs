@@ -397,7 +397,9 @@ function needContainer(t, name) {
 }
 
 const vncX = () => xSession(VNC_CONTAINER, "headless", "export DISPLAY=:1 XAUTHORITY=/home/headless/.Xauthority");
-const rdpX = (user) => xSession(RDP_CONTAINER, user, "export DISPLAY=:$(ls /tmp/.X11-unix | sed 's/X//' | head -1)");
+// Högsta displaynumret: xrdp numrerar sessionerna uppåt, och en omstartad container kan ha kvar
+// gamla uttag (t.ex. X10) bredvid den levande sessionen.
+const rdpX = (user) => xSession(RDP_CONTAINER, user, "export DISPLAY=:$(ls /tmp/.X11-unix | sed 's/X//' | sort -n | tail -1)");
 
 async function waitUntil(fn, timeout, what) {
   const deadline = Date.now() + timeout;
@@ -560,7 +562,7 @@ test("RDP (xrdp 0.10): fjärrskrivbordet byter storlek med Display Control i sam
   const srv = needServer(t, "REMOTISH_TEST_RDP_RESIZE");
   if (!srv || !needContainer(t, RESIZE_CONTAINER)) return;
   const [host, port, user, password] = srv;
-  const x = xSession(RESIZE_CONTAINER, user, "export DISPLAY=:$(ls /tmp/.X11-unix | sed 's/X//' | head -1)");
+  const x = xSession(RESIZE_CONTAINER, user, "export DISPLAY=:$(ls /tmp/.X11-unix | sed 's/X//' | sort -n | tail -1)");
   await withApp(t, async (app) => {
     await quickConnect(app, `rdp://${user}@${host}:${port}`, { user, password });
     const s = await waitForSession(app, `s => s.kind === "remote" && s.connected`, 40000);
@@ -661,6 +663,77 @@ test("RDP (xrdp): tangentbordet som scancodes – Ctrl-genväg, text och å ä �
       await app.screenshot(join(shots, "remote-xrdp-keyboard.png"));
     } finally {
       x.run("pkill -f remotish-e2e-ter[m] || true");
+    }
+  });
+});
+
+// Ett X-fönster som täcker skärmen och skriver varje knapphändelse ("4 8" = tryck knapp 8) till en fil.
+const X_BUTTON_LOGGER = `
+import ctypes, signal, sys
+signal.alarm(90)
+x = ctypes.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = ctypes.c_void_p
+x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+x.XDefaultRootWindow.restype = ctypes.c_ulong
+x.XCreateSimpleWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_ulong]
+x.XCreateSimpleWindow.restype = ctypes.c_ulong
+x.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
+x.XMapWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+x.XStoreName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_char_p]
+d = x.XOpenDisplay(None)
+w = x.XCreateSimpleWindow(d, x.XDefaultRootWindow(d), 0, 0, 2000, 1500, 0, 0, 0xffffff)
+x.XStoreName(d, w, b"remotish-e2e-mouse")
+x.XSelectInput(d, w, (1 << 2) | (1 << 3))
+x.XMapWindow(d, w)
+x.XFlush.argtypes = [ctypes.c_void_p]
+x.XFlush(d)
+x.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+ev = ctypes.create_string_buffer(192)
+out = open(sys.argv[1], "w")
+while True:
+    x.XNextEvent(d, ev)
+    kind = int.from_bytes(ev.raw[0:4], "little")
+    if kind in (4, 5):
+        out.write("%d %d\\n" % (kind, int.from_bytes(ev.raw[84:88], "little")))
+        out.flush()
+`;
+
+test("RDP (xrdp): musens bakåt- och framåtknapp når fjärrdatorn (X-knapp 8 och 9) och webbvyn bläddrar inte", async (t) => {
+  const srv = needServer(t, "REMOTISH_TEST_RDP");
+  if (!srv || !needContainer(t, RDP_CONTAINER)) return;
+  const [host, port, user, password] = srv;
+  await withApp(t, async (app) => {
+    await quickConnect(app, `rdp://${user}@${host}:${port}`, { user, password });
+    const s = await waitForSession(app, `s => s.kind === "remote" && s.connected`, 40000);
+    await waitForDesktop(app, s.id, 40000, 0.05);
+    await sleep(1000);
+
+    const x = rdpX(user);
+    const log = "/tmp/remotish-e2e-mouse";
+    const script = Buffer.from(X_BUTTON_LOGGER).toString("base64");
+    // pkill i ett eget anrop, så att mönstret inte träffar skalet som har filnamnet på sin rad.
+    x.run("pkill -f remotish-e2e-mous[e] || true");
+    x.run(`rm -f ${log}; echo ${script} | base64 -d > ${log}.py`);
+    x.run(`(python3 ${log}.py ${log} remotish-e2e-mouse >/dev/null 2>&1 &); timeout 15 xdotool search --sync --name remotish-e2e-mouse windowactivate --sync >/dev/null 2>&1`);
+    await sleep(1500);
+
+    try {
+      const href = await app.eval("location.href");
+      const p = await pagePos(app, s.id, 300, 300);
+      await app.mouse("move", p.x, p.y);
+      for (const button of ["back", "forward"]) {
+        await app.mouse("down", p.x, p.y, { button });
+        await sleep(50);
+        await app.mouse("up", p.x, p.y, { button });
+        await sleep(200);
+      }
+      let seen = "";
+      await waitUntil(() => (seen = x.run(`cat ${log} 2>/dev/null || true`)) === "4 8\n5 8\n4 9\n5 9\n" || seen, 15000, "bakåt/framåt i X-sessionen");
+      // Webbvyn ska inte ha bläddrat bakåt: samma sida och fliken finns kvar och är ansluten.
+      assert.equal(await app.eval("location.href"), href);
+      await waitForSession(app, `s => s.id === ${s.id} && s.connected`, 5000);
+    } finally {
+      x.run("pkill -f remotish-e2e-mous[e] || true");
     }
   });
 });

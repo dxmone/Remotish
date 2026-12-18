@@ -624,7 +624,7 @@ fn flush_damage(a: &mut Active, out: &mut Output) -> Result<(), String> {
         out.rect(&a.image, r)
             .map_err(|e| io_err("Kunde inte skriva till stdout", e))?;
     }
-    out.flush().map_err(|e| io_err("Kunde inte skriva till stdout", e))
+    out.end_frame().map_err(|e| io_err("Kunde inte skriva till stdout", e))
 }
 
 fn add_damage(a: &mut Active, r: &ironrdp_pdu::geometry::InclusiveRectangle) {
@@ -843,11 +843,14 @@ fn compressed_finalization_pdu(
 }
 
 fn mouse_button(b: u8) -> Option<ironrdp_input::MouseButton> {
-    // Protokollet: 0 vänster, 1 höger, 2 mitten (IronRDP numrerar mitten/höger tvärtom).
+    // Protokollet: 0 vänster, 1 höger, 2 mitten, 3 bakåt, 4 framåt (IronRDP numrerar
+    // mitten/höger tvärtom). Bakåt/framåt går som utökade mushändelser (X1/X2).
     match b {
         0 => Some(ironrdp_input::MouseButton::Left),
         1 => Some(ironrdp_input::MouseButton::Right),
         2 => Some(ironrdp_input::MouseButton::Middle),
+        3 => Some(ironrdp_input::MouseButton::X1),
+        4 => Some(ironrdp_input::MouseButton::X2),
         _ => None,
     }
 }
@@ -1192,5 +1195,28 @@ mod logoff_tests {
         }
         assert!(!is_user_logoff(&GracefulDisconnectReason::UserInitiated));
         assert!(!is_user_logoff(&GracefulDisconnectReason::ServerInitiated));
+    }
+}
+
+#[cfg(test)]
+mod mouse_tests {
+    use super::*;
+    use ironrdp_pdu::input::fast_path::FastPathInputEvent;
+    use ironrdp_pdu::input::mouse_x::PointerXFlags;
+
+    #[test]
+    fn bakat_och_framat_blir_utokade_mushandelser() {
+        assert_eq!(mouse_button(3), Some(ironrdp_input::MouseButton::X1));
+        assert_eq!(mouse_button(4), Some(ironrdp_input::MouseButton::X2));
+        assert_eq!(mouse_button(5), None);
+        let mut db = ironrdp_input::Database::new();
+        let ev = db.apply([Operation::MouseButtonPressed(mouse_button(3).unwrap())]);
+        let FastPathInputEvent::MouseEventEx(m) = &ev[0] else { panic!("{ev:?}") };
+        assert!(m.flags.contains(PointerXFlags::DOWN | PointerXFlags::BUTTON1));
+        let ev = db.apply([Operation::MouseButtonReleased(mouse_button(4).unwrap())]);
+        assert!(ev.is_empty(), "framåt var aldrig nedtryckt");
+        let ev = db.apply([Operation::MouseButtonPressed(mouse_button(4).unwrap())]);
+        let FastPathInputEvent::MouseEventEx(m) = &ev[0] else { panic!("{ev:?}") };
+        assert!(m.flags.contains(PointerXFlags::BUTTON2));
     }
 }

@@ -244,7 +244,7 @@ export class App {
   /** Mushändelse i webbvyn via CDP (sidkoordinater; aldrig systemets mus). */
   async mouse(type, x, y, { button = "left", clickCount = 1, deltaY = 0 } = {}) {
     const t = { move: "mouseMoved", down: "mousePressed", up: "mouseReleased", wheel: "mouseWheel" }[type] ?? type;
-    const buttons = type === "down" ? { left: 1, right: 2, middle: 4 }[button] ?? 0 : 0;
+    const buttons = type === "down" ? { left: 1, right: 2, middle: 4, back: 8, forward: 16 }[button] ?? 0 : 0;
     await this.cdp.send("Input.dispatchMouseEvent", { type: t, x, y, button: t === "mouseMoved" || t === "mouseWheel" ? "none" : button, buttons, clickCount, deltaX: 0, deltaY });
   }
 

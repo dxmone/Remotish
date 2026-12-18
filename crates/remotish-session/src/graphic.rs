@@ -23,6 +23,10 @@ pub struct Framebuffer {
     pub pointer: RemotePointer,
     /// Ökar när `pointer` ändras.
     pub pointer_generation: u64,
+    /// Tråden som skickar bilden vidare (gränssnittets bildflöde). Väcks med [`Framebuffer::wake`]
+    /// när en uppdatering är komplett, så att den inte behöver titta efter ändringar med jämna
+    /// mellanrum (Windows timer gör korta väntetider till ~16 ms).
+    pub waker: Option<std::thread::Thread>,
 }
 
 /// Muspekarens utseende enligt fjärrsidan.
@@ -76,6 +80,13 @@ fn near(a: (u16, u16, u16, u16), b: (u16, u16, u16, u16), gap: u32) -> bool {
 }
 
 impl Framebuffer {
+    /// En uppdatering från servern är komplett: väck tråden som skickar bilden vidare.
+    pub fn wake(&self) {
+        if let Some(t) = &self.waker {
+            t.unpark();
+        }
+    }
+
     /// Byter muspekare (räknar upp `pointer_generation` bara vid faktisk ändring).
     pub fn set_pointer(&mut self, pointer: RemotePointer) {
         if self.pointer != pointer {
@@ -236,7 +247,7 @@ pub enum RemoteInput {
     /// `scale` är skalningen i procent (100 = ingen), som RDP-servern kan använda.
     Resize { width: u16, height: u16, scale: u16 },
     MouseMove { x: u16, y: u16 },
-    /// 0 vänster, 1 höger, 2 mitten.
+    /// 0 vänster, 1 höger, 2 mitten, 3 bakåt (X1), 4 framåt (X2).
     MouseButton { button: u8, down: bool },
     /// Positivt = upp.
     Wheel { delta: i16 },

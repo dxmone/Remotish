@@ -60,24 +60,50 @@
 
   // ---------- inmatning ----------
 
+  /** Musrörelser skickas direkt men högst så här ofta (en mus på 1000 Hz ger annars lika många anrop). */
+  const MOVE_MIN_MS = 4;
   let queue: RemoteInput[] = [];
   let flushScheduled = false;
-  function send(events: RemoteInput[]) {
-    if (!connected || events.length === 0) return;
+  let moveTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastFlush = 0;
+  function flush() {
+    flushScheduled = false;
+    clearTimeout(moveTimer);
+    moveTimer = undefined;
+    const batch = queue;
+    queue = [];
+    if (batch.length) {
+      lastFlush = performance.now();
+      remoteApi.input(id, batch);
+    }
+  }
+  function enqueue(events: RemoteInput[]) {
     for (const ev of events) {
       // Samla musrörelser: bara den senaste behövs.
       const last = queue[queue.length - 1];
       if (ev.t === "move" && last?.t === "move") queue[queue.length - 1] = ev;
       else queue.push(ev);
     }
+  }
+  function send(events: RemoteInput[]) {
+    if (!connected || events.length === 0) return;
+    enqueue(events);
     if (!flushScheduled) {
       flushScheduled = true;
-      queueMicrotask(() => {
-        flushScheduled = false;
-        const batch = queue;
-        queue = [];
-        if (batch.length) remoteApi.input(id, batch);
-      });
+      queueMicrotask(flush);
+    }
+  }
+  /** En musrörelse: skickas direkt, eller när `MOVE_MIN_MS` gått sedan förra sändningen. */
+  function sendMove(ev: RemoteInput) {
+    if (!connected) return;
+    enqueue([ev]);
+    if (flushScheduled || moveTimer !== undefined) return;
+    const wait = lastFlush + MOVE_MIN_MS - performance.now();
+    if (wait <= 0) {
+      flushScheduled = true;
+      queueMicrotask(flush);
+    } else {
+      moveTimer = setTimeout(flush, wait);
     }
   }
 
@@ -124,12 +150,16 @@
     return { x: Math.min(Math.max(x, 0), w - 1), y: Math.min(Math.max(y, 0), h - 1) };
   }
 
-  const BUTTONS: Record<number, number> = { 0: 0, 1: 2, 2: 1 };
+  // Webbens knappnummer → protokollets (0 vänster, 1 höger, 2 mitten, 3 bakåt, 4 framåt).
+  const BUTTONS: Record<number, number> = { 0: 0, 1: 2, 2: 1, 3: 3, 4: 4 };
   const pressed = new Set<number>();
 
+  // `pointerrawupdate` kommer så fort musen rör sig; `pointermove` samlas till en per
+  // skärmuppdatering (upp till 16 ms senare). Webbvyn har den första, `pointermove` är reserv.
+  const rawPointer = typeof window !== "undefined" && "onpointerrawupdate" in window;
   function onPointerMove(e: PointerEvent) {
-    if (!hasFrame) return;
-    send([{ t: "move", ...remotePos(e) }]);
+    if (!hasFrame || (rawPointer && e.type === "pointermove")) return;
+    sendMove({ t: "move", ...remotePos(e) });
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -151,6 +181,11 @@
     pressed.delete(b);
     send([{ t: "move", ...remotePos(e) }, { t: "button", button: b, down: false }]);
     e.preventDefault();
+  }
+
+  /** Bakåt/framåt-knapparna går till fjärrdatorn; webbvyn får inte själv bläddra i historiken. */
+  function blockHistoryButton(e: MouseEvent) {
+    if (e.button === 3 || e.button === 4) e.preventDefault();
   }
 
   let wheelAcc = 0;
@@ -303,6 +338,7 @@
       dpr = window.devicePixelRatio || 1;
     });
     ro.observe(viewport);
+    if (rawPointer) canvas.addEventListener("pointerrawupdate", onPointerMove as EventListener);
     const fs = () => {
       const on = document.fullscreenElement === root;
       if (on !== fullscreen) {
@@ -317,6 +353,8 @@
     (w.__remotishRemote ??= {})[id] = { canvas, stats: () => renderer?.stats };
     return () => {
       ro.disconnect();
+      if (rawPointer) canvas.removeEventListener("pointerrawupdate", onPointerMove as EventListener);
+      clearTimeout(moveTimer);
       clearTimeout(resizeTimer);
       un.then((f) => f());
       document.removeEventListener("fullscreenchange", fs);
@@ -447,6 +485,8 @@
         onfocus={onFocus}
         onblur={onBlur}
         oncontextmenu={(e) => e.preventDefault()}
+        onmouseup={blockHistoryButton}
+        onauxclick={blockHistoryButton}
       ></canvas>
     </div>
 

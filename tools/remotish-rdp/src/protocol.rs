@@ -23,6 +23,8 @@ pub const OUT_RESIZE_UNSUPPORTED: u8 = 7;
 pub const OUT_POINTER: u8 = 8;
 /// Användaren loggade ut ur Windows i sessionen (Set Error Info `LogoffByUser`); följs av Closed.
 pub const OUT_LOGGED_OFF: u8 = 9;
+/// En omgång `OUT_RECT`/`OUT_POINTER` är komplett (tom). Appen skickar då bilden vidare direkt.
+pub const OUT_FRAME_END: u8 = 10;
 
 // Ramtyper från appen till hjälpprocessen (stdin).
 pub const IN_KEY: u8 = 1;
@@ -101,6 +103,7 @@ impl Config {
 pub enum InputEvent {
     Key { scancode: u16, extended: bool, down: bool },
     MouseMove { x: u16, y: u16 },
+    /// 0 vänster, 1 höger, 2 mitten, 3 bakåt (X1), 4 framåt (X2).
     MouseButton { button: u8, down: bool },
     Wheel { delta: i16, horizontal: bool },
     Unicode { codepoint: u32, down: bool },
@@ -196,7 +199,7 @@ pub fn decode_input(kind: u8, p: &[u8]) -> Result<InputEvent, String> {
         }
         IN_MOUSE_BUTTON => {
             need(2)?;
-            if p[0] > 2 {
+            if p[0] > 4 {
                 return Err(format!("okänd musknapp {}", p[0]));
             }
             Ok(InputEvent::MouseButton {
@@ -350,6 +353,7 @@ mod tests {
             },
             InputEvent::MouseMove { x: 640, y: 400 },
             InputEvent::MouseButton { button: 1, down: false },
+            InputEvent::MouseButton { button: 4, down: true },
             InputEvent::Wheel {
                 delta: -120,
                 horizontal: true,
@@ -397,6 +401,7 @@ mod tests {
     fn bad_input_is_rejected() {
         assert!(decode_input(IN_KEY, &[1, 2, 3]).is_err());
         assert!(decode_input(IN_MOUSE_BUTTON, &[7, 1]).is_err());
+        assert!(decode_input(IN_MOUSE_BUTTON, &[5, 1]).is_err());
         assert!(decode_input(IN_KEY, &[1, 0, 2, 1]).is_err());
         assert!(decode_input(42, &[]).is_err());
         assert!(decode_input(IN_RESIZE, &[1, 2, 3, 4]).is_err());

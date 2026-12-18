@@ -66,6 +66,7 @@ impl Output {
             }
         }
         protocol::write_frame(&mut self.w, OUT_POINTER, &self.scratch)?;
+        protocol::write_frame(&mut self.w, protocol::OUT_FRAME_END, &[])?;
         self.w.flush()
     }
 
@@ -85,7 +86,9 @@ impl Output {
         protocol::write_frame(&mut self.w, OUT_RECT, &self.scratch)
     }
 
-    pub fn flush(&mut self) -> io::Result<()> {
+    /// Avslutar en omgång områden (`OUT_FRAME_END`) och spolar ut den.
+    pub fn end_frame(&mut self) -> io::Result<()> {
+        protocol::write_frame(&mut self.w, protocol::OUT_FRAME_END, &[])?;
         self.w.flush()
     }
 }

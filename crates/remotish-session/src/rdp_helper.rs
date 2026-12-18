@@ -5,8 +5,9 @@
 //!
 //! Protokoll (båda riktningarna `[u8 typ][u32 LE längd][data]`, efter en inledande JSON-rad på stdin):
 //! - ut: 1 Status(text), 2 Connected(w,h), 3 Rect(x,y,w,h,RGBA), 4 Closed(fel eller tomt), 5 DesktopResize(w,h),
-//!   6 Clipboard(UTF-8), 7 ResizeUnsupported(w,h), 8 Pointer(0 standard | 1 dold | 2 b,h,hx,hy,RGBA)
-//! - in: 1 Key(scancode,extended,down), 2 MouseMove(x,y), 3 MouseButton(knapp,down), 4 Wheel(delta,horisontell),
+//!   6 Clipboard(UTF-8), 7 ResizeUnsupported(w,h), 8 Pointer(0 standard | 1 dold | 2 b,h,hx,hy,RGBA),
+//!   9 LoggedOff, 10 FrameEnd (en omgång Rect/Pointer är komplett: bilden kan skickas vidare)
+//! - in: 1 Key(scancode,extended,down), 2 MouseMove(x,y), 3 MouseButton(knapp 0–4: vänster, höger, mitten, bakåt, framåt; down), 4 Wheel(delta,horisontell),
 //!   5 Unicode(kodpunkt,down), 6 Resize(w,h,skalning), 7 Clipboard(UTF-8),
 //!   8 ClipboardFiles(UTF-8-sökvägar åtskilda av NUL), 9 Close
 
@@ -279,6 +280,7 @@ async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                         fb.lock().unwrap().set_pointer(p);
                     }
                 }
+                10 => fb.lock().unwrap().wake(),
                 _ => {}
             }
         }
@@ -390,6 +392,51 @@ mod tests {
             "hotspot klipps mot bilden"
         );
         assert_eq!(f.pointer_generation, 1);
+    }
+
+    /// FrameEnd väcker tråden som skickar bilden vidare (i stället för att den tittar med jämna
+    /// mellanrum); områden ensamma gör det inte, så att tråden inte tar en halv uppdatering.
+    #[tokio::test]
+    async fn frame_end_wakes_the_stream_thread() {
+        use std::time::Duration;
+        let (mut helper_out, mut app_in) = tokio::io::duplex(1 << 16);
+        let (mut app_out, _helper_in) = tokio::io::duplex(1 << 16);
+        let fb = Arc::new(Mutex::new(Framebuffer::default()));
+        let (ev_tx, _ev_rx) = unbounded_channel();
+        let (_in_tx, mut in_rx) = unbounded_channel();
+        let fb2 = fb.clone();
+        let task = tokio::spawn(async move { pump(&mut app_in, &mut app_out, &mut in_rx, &fb2, &ev_tx).await });
+        helper_out.write_all(&encode_frame(2, &[4, 0, 2, 0])).await.unwrap();
+        while fb.lock().unwrap().width != 4 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        fb.lock().unwrap().dirty.clear();
+
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (woke_tx, woke_rx) = std::sync::mpsc::channel();
+        let fb_thread = fb.clone();
+        let waiter = std::thread::spawn(move || {
+            fb_thread.lock().unwrap().waker = Some(std::thread::current());
+            ready_tx.send(()).unwrap();
+            std::thread::park_timeout(Duration::from_secs(10));
+            woke_tx.send(()).unwrap();
+        });
+        ready_rx.recv().unwrap();
+        let mut rect = vec![1, 0, 0, 0, 2, 0, 2, 0];
+        rect.extend([200u8; 2 * 2 * 4]);
+        helper_out.write_all(&encode_frame(3, &rect)).await.unwrap();
+        let early = tokio::task::spawn_blocking(move || {
+            let r = woke_rx.recv_timeout(Duration::from_millis(300));
+            (r, woke_rx)
+        });
+        let (r, woke_rx) = early.await.unwrap();
+        assert!(r.is_err(), "ett område ensamt ska inte väcka tråden");
+        helper_out.write_all(&encode_frame(10, b"")).await.unwrap();
+        let woke = tokio::task::spawn_blocking(move || woke_rx.recv_timeout(Duration::from_secs(5))).await.unwrap();
+        assert!(woke.is_ok(), "FrameEnd väckte inte tråden");
+        waiter.join().unwrap();
+        helper_out.write_all(&encode_frame(4, b"")).await.unwrap();
+        assert_eq!(task.await.unwrap(), Ok(()));
     }
 
     #[test]
